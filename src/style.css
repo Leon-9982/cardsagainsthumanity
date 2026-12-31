@@ -993,6 +993,60 @@ textarea {
   transform: translateY(-4px) scale(1.015);
 }
 
+.white-card.just-flipped {
+  animation: flipIn 0.28s var(--ios-spring) both;
+}
+
+.draft-card-back {
+  min-height: 146px;
+  border-radius: 15px;
+  border: 1.5px solid rgba(255, 255, 255, 0.22);
+  background: linear-gradient(155deg, #232327 0%, #101012 100%);
+  color: #f5f5f7;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 8px;
+  cursor: pointer;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.48);
+  transition: transform 0.16s var(--ios-spring), border-color 0.16s ease, opacity 0.2s ease;
+}
+
+.draft-card-back:hover:not(:disabled) {
+  transform: translateY(-3px);
+  border-color: rgba(255, 255, 255, 0.55);
+}
+
+.draft-card-back:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.draft-card-back:disabled {
+  opacity: 0.36;
+  cursor: default;
+}
+
+.draft-back-num {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--muted);
+  letter-spacing: 0.08em;
+}
+
+.draft-card-back strong {
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.draft-back-brand {
+  font-size: 9px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: rgba(255, 255, 255, 0.4);
+}
+
 .phase-view {
   flex: 1;
   display: flex;

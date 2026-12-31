@@ -60,6 +60,7 @@ let pendingNotice: string | null = null;
 let lastWinnerPlayedForRound = 0;
 let prevRevealedIds = new Set<string>();
 let justRevealedIds = new Set<string>();
+let justFlippedDraftIds = new Set<string>();
 let seenHandCardIds = new Set<string>();
 let drawerJustOpened = false;
 let phaseJustChanged = false;
@@ -138,6 +139,7 @@ const client = new RoomClient(playerId, playerName || 'Player', getAllPacks, {
       lastPhase = null;
       prevRevealedIds.clear();
       justRevealedIds.clear();
+      justFlippedDraftIds.clear();
       seenHandCardIds.clear();
       render();
       return;
@@ -923,8 +925,8 @@ function renderDraftScreen(state: RoomState): string {
       <div class="status-box">
         <div class="row" style="justify-content:space-between;flex-wrap:wrap">
           <div>
-            <h2 class="status-title">Build Your Starting Hand</h2>
-            <p class="hint" style="margin-top:4px">Pick <strong>${target}</strong> cards from your random pool of ${pool.length}. Unpicked cards go back into the deck.</p>
+            <h2 class="status-title">Draw Your Starting Hand</h2>
+            <p class="hint" style="margin-top:4px">Tap <strong>${target}</strong> face-down cards from the spare pile to draw them into your hand. Drawn cards are yours to keep.</p>
           </div>
           <span class="pick-badge" style="font-size:13px;padding:6px 12px">${draftSelectedIds.length} / ${target}</span>
         </div>
@@ -940,28 +942,40 @@ function renderDraftScreen(state: RoomState): string {
                   })
                   .join('')}
               </div>`
-            : `<p class="hint">You joined mid-round — pick your ${target} cards now to play next round!</p>`
+            : `<p class="hint">You joined mid-round — draw ${target} spare cards now to play next round!</p>`
         }
       </div>
 
       ${
         pool.length === 0
-          ? `<div class="status-box"><p class="hint">Dealing your random card choices…</p></div>`
+          ? `<div class="status-box"><p class="hint">Shuffling the spare pile…</p></div>`
           : `<div class="hand-grid">
               ${pool
-                .map((card) => {
+                .map((card, i) => {
                   const idx = draftSelectedIds.indexOf(card.id);
-                  const isSelected = idx >= 0;
+                  const isDrawn = idx >= 0;
+                  const doneDrawing = draftSelectedIds.length >= target;
+                  if (isDrawn) {
+                    const flippedClass = justFlippedDraftIds.has(card.id) ? 'just-flipped' : '';
+                    return `
+                      <div class="cah-card white-card selected locked ${flippedClass}">
+                        <span>${escapeHtml(card.text)}</span>
+                        <span class="card-brand">${escapeHtml(card.packName || 'Cards Against Humanity')}</span>
+                        <span class="order-badge">${idx + 1}</span>
+                      </div>
+                    `;
+                  }
                   return `
                     <button
-                      class="cah-card white-card ${isSelected ? 'selected' : ''}"
+                      class="cah-card draft-card-back"
                       data-action="toggle-draft-card"
                       data-card-id="${escapeHtml(card.id)}"
+                      ${doneDrawing ? 'disabled' : ''}
                       type="button"
                     >
-                      <span>${escapeHtml(card.text)}</span>
-                      <span class="card-brand">${escapeHtml(card.packName || 'Cards Against Humanity')}</span>
-                      ${isSelected ? `<span class="order-badge">${idx + 1}</span>` : ''}
+                      <span class="draft-back-num">#${i + 1}</span>
+                      <strong>${doneDrawing ? 'Spare' : 'Tap to Draw'}</strong>
+                      <span class="draft-back-brand">Cards Against Humanity</span>
                     </button>
                   `;
                 })
@@ -972,11 +986,11 @@ function renderDraftScreen(state: RoomState): string {
 
     <div class="bottom-bar">
       <div class="bottom-bar-inner">
-        <button class="btn btn-sm" data-action="randomize-draft" ${pool.length >= target ? '' : 'disabled'}>
-          Randomize
+        <button class="btn btn-sm" data-action="randomize-draft" ${pool.length >= target && draftSelectedIds.length < target ? '' : 'disabled'}>
+          Draw Rest
         </button>
         <button class="btn btn-primary" data-action="submit-draft" ${draftSelectedIds.length === target ? '' : 'disabled'}>
-          Lock In Hand (${draftSelectedIds.length}/${target})
+          Continue (${draftSelectedIds.length}/${target})
         </button>
       </div>
     </div>
@@ -1026,6 +1040,7 @@ function render(): void {
   drawerJustOpened = false;
   phaseJustChanged = false;
   justRevealedIds.clear();
+  justFlippedDraftIds.clear();
   for (const card of myHand) {
     seenHandCardIds.add(card.id);
   }
@@ -1115,21 +1130,20 @@ appEl.addEventListener('click', async (ev) => {
       const id = target.dataset.cardId;
       if (!id) return;
       const targetSize = roomState.settings.handSize;
-      const idx = draftSelectedIds.indexOf(id);
-      if (idx >= 0) {
-        draftSelectedIds.splice(idx, 1);
-      } else if (draftSelectedIds.length < targetSize) {
-        draftSelectedIds.push(id);
-      } else {
-        showToast(`You already picked ${targetSize} cards. Tap one to deselect.`);
+      // Blind draw: once drawn, cards stay in your hand.
+      if (draftSelectedIds.includes(id) || draftSelectedIds.length >= targetSize) {
+        return;
       }
-      sfx.playCardSelect();
+      draftSelectedIds.push(id);
+      justFlippedDraftIds.add(id);
+      sfx.playCardFlip();
       render();
       break;
     }
     case 'randomize-draft': {
       if (!roomState) return;
       const targetSize = roomState.settings.handSize;
+      if (draftSelectedIds.length >= targetSize) return;
       const poolIds = myDraftPool.map((c) => c.id);
       const selectedSet = new Set(draftSelectedIds);
       const remaining = poolIds.filter((id) => !selectedSet.has(id));
@@ -1139,20 +1153,10 @@ appEl.addEventListener('click', async (ev) => {
         remaining[i] = remaining[j];
         remaining[j] = tmp;
       }
-      if (draftSelectedIds.length >= targetSize) {
-        // Re-roll full set if already full.
-        const shuffled = [...poolIds];
-        for (let i = shuffled.length - 1; i > 0; i--) {
-          const j = Math.floor(Math.random() * (i + 1));
-          const tmp = shuffled[i];
-          shuffled[i] = shuffled[j];
-          shuffled[j] = tmp;
-        }
-        draftSelectedIds = shuffled.slice(0, targetSize);
-      } else {
-        const need = targetSize - draftSelectedIds.length;
-        draftSelectedIds = [...draftSelectedIds, ...remaining.slice(0, need)];
-      }
+      const need = targetSize - draftSelectedIds.length;
+      const drawn = remaining.slice(0, need);
+      draftSelectedIds = [...draftSelectedIds, ...drawn];
+      drawn.forEach((id) => justFlippedDraftIds.add(id));
       sfx.playCardFlip();
       render();
       break;
