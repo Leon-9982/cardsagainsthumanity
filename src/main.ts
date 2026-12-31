@@ -40,6 +40,8 @@ let showAdvanced = urlLocal;
 
 let roomState: RoomState | null = null;
 let myHand: WhiteCard[] = [];
+let myDraftPool: WhiteCard[] = [];
+let draftSelectedIds: string[] = [];
 let selectedCardIds: string[] = [];
 let lastRoundNumber = 0;
 let lastPhase: RoomState['phase'] | null = null;
@@ -120,6 +122,8 @@ const client = new RoomClient(playerId, playerName || 'Player', getAllPacks, {
     roomState = next;
     if (!next) {
       selectedCardIds = [];
+      draftSelectedIds = [];
+      myDraftPool = [];
       lastRoundNumber = 0;
       lastPhase = null;
       prevRevealedIds.clear();
@@ -182,6 +186,12 @@ const client = new RoomClient(playerId, playerName || 'Player', getAllPacks, {
     myHand = cards;
     const validIds = new Set(cards.map((c) => c.id));
     selectedCardIds = selectedCardIds.filter((id) => validIds.has(id));
+    render();
+  },
+  onDraftPool: (cards) => {
+    myDraftPool = cards;
+    const validIds = new Set(cards.map((c) => c.id));
+    draftSelectedIds = draftSelectedIds.filter((id) => validIds.has(id));
     render();
   },
   onConnection: (status, brokerUrl) => {
@@ -463,7 +473,7 @@ function renderLobby(state: RoomState): string {
           <div class="setting-row">
             <span>Hand Size</span>
             <select class="select" data-setting="handSize" ${isHost ? '' : 'disabled'}>
-              ${[5, 7, 8, 10].map((n) => `<option value="${n}" ${state.settings.handSize === n ? 'selected' : ''}>${n} cards</option>`).join('')}
+              ${[5, 7, 8, 10, 12].map((n) => `<option value="${n}" ${state.settings.handSize === n ? 'selected' : ''}>${n} cards</option>`).join('')}
             </select>
           </div>
           <div class="setting-row">
@@ -825,6 +835,117 @@ function renderDrawer(state: RoomState): string {
   return '';
 }
 
+function renderDraftScreen(state: RoomState): string {
+  const me = state.players.find((p) => p.id === playerId);
+  const target = state.settings.handSize;
+  const pool = myDraftPool;
+  const alreadyDrafted = !!me?.hasDrafted;
+  const readyCount = state.players.filter((p) => p.hasDrafted).length;
+  const isHost = state.hostId === playerId;
+
+  if (alreadyDrafted && state.phase === 'drafting') {
+    return `
+      <main class="table-wrap">
+        <div class="status-box">
+          <h2 class="status-title">Starting hand locked in! (${readyCount}/${state.players.length} ready)</h2>
+          <p class="hint">Waiting for the rest of the table to pick their ${target} cards…</p>
+          <div class="progress-chips">
+            ${state.players
+              .map((p) => {
+                const classes = ['chip'];
+                if (p.hasDrafted) classes.push('done');
+                if (!p.online) classes.push('away');
+                return `<span class="${classes.join(' ')}">${p.hasDrafted ? '✓ ' : ''}${escapeHtml(p.name)}</span>`;
+              })
+              .join('')}
+          </div>
+          ${
+            isHost
+              ? `<button class="btn btn-sm" data-action="force-advance" style="align-self:flex-start">Start Round 1 Now</button>`
+              : ''
+          }
+        </div>
+        <div class="hand-grid">
+          ${myHand
+            .map(
+              (card) => `
+            <div class="cah-card white-card locked">
+              <span>${escapeHtml(card.text)}</span>
+              <span class="card-brand">${escapeHtml(card.packName || 'Cards Against Humanity')}</span>
+            </div>
+          `,
+            )
+            .join('')}
+        </div>
+      </main>
+    `;
+  }
+
+  return `
+    <main class="table-wrap">
+      <div class="status-box">
+        <div class="row" style="justify-content:space-between;flex-wrap:wrap">
+          <div>
+            <h2 class="status-title">Build Your Starting Hand</h2>
+            <p class="hint" style="margin-top:4px">Pick <strong>${target}</strong> cards from your random pool of ${pool.length}. Unpicked cards go back into the deck.</p>
+          </div>
+          <span class="pick-badge" style="font-size:13px;padding:6px 12px">${draftSelectedIds.length} / ${target}</span>
+        </div>
+        ${
+          state.phase === 'drafting'
+            ? `<div class="progress-chips">
+                ${state.players
+                  .map((p) => {
+                    const classes = ['chip'];
+                    if (p.hasDrafted) classes.push('done');
+                    if (!p.online) classes.push('away');
+                    return `<span class="${classes.join(' ')}">${p.hasDrafted ? '✓ ' : ''}${escapeHtml(p.name)}</span>`;
+                  })
+                  .join('')}
+              </div>`
+            : `<p class="hint">You joined mid-round — pick your ${target} cards now to play next round!</p>`
+        }
+      </div>
+
+      ${
+        pool.length === 0
+          ? `<div class="status-box"><p class="hint">Dealing your random card choices…</p></div>`
+          : `<div class="hand-grid">
+              ${pool
+                .map((card) => {
+                  const idx = draftSelectedIds.indexOf(card.id);
+                  const isSelected = idx >= 0;
+                  return `
+                    <button
+                      class="cah-card white-card ${isSelected ? 'selected' : ''}"
+                      data-action="toggle-draft-card"
+                      data-card-id="${escapeHtml(card.id)}"
+                      type="button"
+                    >
+                      <span>${escapeHtml(card.text)}</span>
+                      <span class="card-brand">${escapeHtml(card.packName || 'Cards Against Humanity')}</span>
+                      ${isSelected ? `<span class="order-badge">${idx + 1}</span>` : ''}
+                    </button>
+                  `;
+                })
+                .join('')}
+            </div>`
+      }
+    </main>
+
+    <div class="bottom-bar">
+      <div class="bottom-bar-inner">
+        <button class="btn btn-sm" data-action="randomize-draft" ${pool.length >= target ? '' : 'disabled'}>
+          Randomize
+        </button>
+        <button class="btn btn-primary" data-action="submit-draft" ${draftSelectedIds.length === target ? '' : 'disabled'}>
+          Lock In Hand (${draftSelectedIds.length}/${target})
+        </button>
+      </div>
+    </div>
+  `;
+}
+
 function render(): void {
   if (!roomState) {
     appEl.innerHTML = `<div class="app-shell">${renderHome()}</div>`;
@@ -838,10 +959,24 @@ function render(): void {
   const chatSelStart = prevChatInput?.selectionStart ?? null;
   const chatSelEnd = prevChatInput?.selectionEnd ?? null;
 
+  const me = roomState.players.find((p) => p.id === playerId);
+  const showDraft =
+    roomState.phase === 'drafting' ||
+    (roomState.phase !== 'lobby' &&
+      roomState.phase !== 'game_over' &&
+      !me?.hasDrafted &&
+      myDraftPool.length > 0);
+
   appEl.innerHTML = `
     <div class="app-shell">
       ${renderHeader(roomState)}
-      ${roomState.phase === 'lobby' ? renderLobby(roomState) : renderGameTable(roomState)}
+      ${
+        roomState.phase === 'lobby'
+          ? renderLobby(roomState)
+          : showDraft
+            ? renderDraftScreen(roomState)
+            : renderGameTable(roomState)
+      }
       ${renderDrawer(roomState)}
     </div>
   `;
@@ -931,6 +1066,64 @@ appEl.addEventListener('click', async (ev) => {
     case 'start-game': {
       sfx.playCardSubmit();
       client.startGame();
+      break;
+    }
+    case 'toggle-draft-card': {
+      if (!roomState) return;
+      const id = target.dataset.cardId;
+      if (!id) return;
+      const targetSize = roomState.settings.handSize;
+      const idx = draftSelectedIds.indexOf(id);
+      if (idx >= 0) {
+        draftSelectedIds.splice(idx, 1);
+      } else if (draftSelectedIds.length < targetSize) {
+        draftSelectedIds.push(id);
+      } else {
+        showToast(`You already picked ${targetSize} cards. Tap one to deselect.`);
+      }
+      sfx.playCardSelect();
+      render();
+      break;
+    }
+    case 'randomize-draft': {
+      if (!roomState) return;
+      const targetSize = roomState.settings.handSize;
+      const poolIds = myDraftPool.map((c) => c.id);
+      const selectedSet = new Set(draftSelectedIds);
+      const remaining = poolIds.filter((id) => !selectedSet.has(id));
+      for (let i = remaining.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        const tmp = remaining[i];
+        remaining[i] = remaining[j];
+        remaining[j] = tmp;
+      }
+      if (draftSelectedIds.length >= targetSize) {
+        // Re-roll full set if already full.
+        const shuffled = [...poolIds];
+        for (let i = shuffled.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          const tmp = shuffled[i];
+          shuffled[i] = shuffled[j];
+          shuffled[j] = tmp;
+        }
+        draftSelectedIds = shuffled.slice(0, targetSize);
+      } else {
+        const need = targetSize - draftSelectedIds.length;
+        draftSelectedIds = [...draftSelectedIds, ...remaining.slice(0, need)];
+      }
+      sfx.playCardFlip();
+      render();
+      break;
+    }
+    case 'submit-draft': {
+      if (!roomState) return;
+      const cards = draftSelectedIds
+        .map((id) => myDraftPool.find((c) => c.id === id))
+        .filter((c): c is WhiteCard => !!c);
+      if (cards.length !== roomState.settings.handSize) return;
+      sfx.playCardSubmit();
+      draftSelectedIds = [];
+      client.submitDraft(cards);
       break;
     }
     case 'toggle-card': {

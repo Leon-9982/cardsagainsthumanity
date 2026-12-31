@@ -79,6 +79,7 @@ export function createInitialRoomState(
         score: 0,
         online: true,
         isLateJoiner: false,
+        hasDrafted: false,
         hasSubmitted: false,
         lastSeen: now,
       },
@@ -132,6 +133,7 @@ export function addOrReconnectPlayer(
     score: 0,
     online: true,
     isLateJoiner,
+    hasDrafted: false,
     hasSubmitted: false,
     lastSeen: now,
   };
@@ -253,7 +255,7 @@ function pickNextCzar(players: Player[], previousCzarId: string | null): string 
 export function startGame(
   state: RoomState,
   packs: CardPack[],
-  rng: Rng = Math.random,
+  _rng: Rng = Math.random,
   now = Date.now(),
 ): RoomState {
   if (state.players.length < 2) return state;
@@ -261,21 +263,73 @@ export function startGame(
     ...p,
     score: 0,
     isLateJoiner: false,
+    hasDrafted: false,
     hasSubmitted: false,
   }));
-  const base: RoomState = {
-    ...state,
-    players: resetPlayers,
-    roundNumber: 0,
-    czarId: null,
-    usedBlackIds: [],
-    usedWhiteIds: [],
-    availablePacks: summarizePacks(packs),
-    winnerSubmissionId: null,
-    winnerPlayerId: null,
-    winnerPlayerName: null,
+  const timerMs =
+    state.settings.roundTimerSeconds > 0
+      ? Math.max(45, state.settings.roundTimerSeconds) * 1000
+      : null;
+
+  return bump(
+    {
+      ...state,
+      phase: 'drafting',
+      players: resetPlayers,
+      roundNumber: 0,
+      czarId: null,
+      currentBlackCard: null,
+      submissions: [],
+      usedBlackIds: [],
+      usedWhiteIds: [],
+      availablePacks: summarizePacks(packs),
+      winnerSubmissionId: null,
+      winnerPlayerId: null,
+      winnerPlayerName: null,
+      roundEndsAt: timerMs ? now + timerMs : null,
+    },
+    now,
+  );
+}
+
+/**
+ * Records that a player finished picking their starting hand from their draft pool.
+ * Returns any unpicked pool card IDs back to the draw deck by removing them from usedWhiteIds.
+ */
+export function completePlayerDraft(
+  state: RoomState,
+  playerId: string,
+  chosenIds: string[],
+  poolIds: string[],
+  now = Date.now(),
+): { state: RoomState; allReady: boolean } {
+  const chosenSet = new Set(chosenIds);
+  const rejectedSet = new Set(poolIds.filter((id) => !chosenSet.has(id)));
+  const usedWhiteIds =
+    rejectedSet.size > 0
+      ? state.usedWhiteIds.filter((id) => !rejectedSet.has(id))
+      : state.usedWhiteIds;
+
+  const nextPlayers = state.players.map((p) =>
+    p.id === playerId ? { ...p, hasDrafted: true } : p,
+  );
+  const onlinePlayers = nextPlayers.filter((p) => p.online);
+  const allReady =
+    state.phase === 'drafting' &&
+    onlinePlayers.length > 0 &&
+    onlinePlayers.every((p) => p.hasDrafted);
+
+  return {
+    state: bump(
+      {
+        ...state,
+        players: nextPlayers,
+        usedWhiteIds,
+      },
+      now,
+    ),
+    allReady,
   };
-  return startNextRound(base, packs, rng, now);
 }
 
 export function startNextRound(
@@ -463,7 +517,13 @@ export function handleTimerExpiry(
   rng: Rng = Math.random,
   now = Date.now(),
 ): RoomState {
-  if (state.phase !== 'picking' || !state.roundEndsAt || now < state.roundEndsAt) {
+  if (!state.roundEndsAt || now < state.roundEndsAt) {
+    return state;
+  }
+  if (state.phase === 'drafting') {
+    return startNextRound({ ...state, roundEndsAt: null }, packs, rng, now);
+  }
+  if (state.phase !== 'picking') {
     return state;
   }
   if (state.submissions.length === 0) {
@@ -487,6 +547,9 @@ export function forceAdvanceRound(
   rng: Rng = Math.random,
   now = Date.now(),
 ): RoomState {
+  if (state.phase === 'drafting') {
+    return startNextRound({ ...state, roundEndsAt: null }, packs, rng, now);
+  }
   if (state.phase === 'picking') {
     if (state.submissions.length > 0) {
       return bump(
@@ -577,6 +640,7 @@ export function restartGame(
         ...p,
         score: 0,
         isLateJoiner: false,
+        hasDrafted: false,
         hasSubmitted: false,
       })),
     },

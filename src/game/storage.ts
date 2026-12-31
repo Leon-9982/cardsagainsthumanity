@@ -9,6 +9,7 @@ const KEYS = {
   soundMuted: 'caf.soundMuted',
   brokerUrl: 'caf.brokerUrl',
   handPrefix: 'caf.hand.',
+  draftPrefix: 'caf.draft.',
   statePrefix: 'caf.state.',
   hostSecretsPrefix: 'caf.hostSecrets.',
 } as const;
@@ -18,6 +19,8 @@ export interface HostSecrets {
   submissionOwners: Record<string, { playerId: string; playerName: string }>;
   /** Tracks dealt cards per player so host can restore after failover/reload. */
   handsByPlayer: Record<string, WhiteCard[]>;
+  /** Tracks starting-hand draft pools per player until they lock in. */
+  draftPoolsByPlayer: Record<string, WhiteCard[]>;
 }
 
 function safeGet(key: string): string | null {
@@ -109,17 +112,37 @@ export function saveHand(roomCode: string, cards: WhiteCard[]): void {
   safeSet(`${KEYS.handPrefix}${roomCode.toUpperCase()}`, JSON.stringify(cards));
 }
 
+export function loadDraftPool(roomCode: string): WhiteCard[] {
+  const raw = safeGet(`${KEYS.draftPrefix}${roomCode.toUpperCase()}`);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as WhiteCard[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveDraftPool(roomCode: string, cards: WhiteCard[]): void {
+  if (cards.length === 0) {
+    safeRemove(`${KEYS.draftPrefix}${roomCode.toUpperCase()}`);
+  } else {
+    safeSet(`${KEYS.draftPrefix}${roomCode.toUpperCase()}`, JSON.stringify(cards));
+  }
+}
+
 export function loadHostSecrets(roomCode: string): HostSecrets {
   const raw = safeGet(`${KEYS.hostSecretsPrefix}${roomCode.toUpperCase()}`);
-  if (!raw) return { submissionOwners: {}, handsByPlayer: {} };
+  if (!raw) return { submissionOwners: {}, handsByPlayer: {}, draftPoolsByPlayer: {} };
   try {
     const parsed = JSON.parse(raw) as HostSecrets;
     return {
       submissionOwners: parsed.submissionOwners ?? {},
       handsByPlayer: parsed.handsByPlayer ?? {},
+      draftPoolsByPlayer: parsed.draftPoolsByPlayer ?? {},
     };
   } catch {
-    return { submissionOwners: {}, handsByPlayer: {} };
+    return { submissionOwners: {}, handsByPlayer: {}, draftPoolsByPlayer: {} };
   }
 }
 
@@ -166,6 +189,7 @@ export function saveCustomBrokerUrl(url: string): void {
 export function clearRoomCache(roomCode: string): void {
   const upper = roomCode.toUpperCase();
   safeRemove(`${KEYS.handPrefix}${upper}`);
+  safeRemove(`${KEYS.draftPrefix}${upper}`);
   safeRemove(`${KEYS.statePrefix}${upper}`);
   safeRemove(`${KEYS.hostSecretsPrefix}${upper}`);
   if (loadActiveRoom() === upper) {

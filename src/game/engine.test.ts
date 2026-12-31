@@ -3,6 +3,7 @@ import { parseCardPacksJson } from '../data/importer';
 import type { CardPack } from '../data/types';
 import {
   addOrReconnectPlayer,
+  completePlayerDraft,
   createInitialRoomState,
   forceAdvanceRound,
   handleTimerExpiry,
@@ -41,7 +42,9 @@ describe('game engine', () => {
     state = addOrReconnectPlayer(state, 'p3', 'Cara', 1002).state;
     state = updateSettings(state, { targetScore: 3 }, 1003);
     state = startGame(state, [testPack], fixedRng, 1004);
+    expect(state.phase).toBe('drafting');
 
+    state = startNextRound(state, [testPack], fixedRng, 1004);
     expect(state.phase).toBe('picking');
     expect(state.czarId).toBe('p1');
 
@@ -97,6 +100,22 @@ describe('game engine', () => {
     expect(state.phase).toBe('game_over');
   });
 
+  it('handles starting hand draft and returns unpicked cards to deck', () => {
+    let state = createInitialRoomState('DRFT', 'p1', 'Alice', [testPack], 100);
+    state = addOrReconnectPlayer(state, 'p2', 'Bob', 101).state;
+    state = startGame(state, [testPack], fixedRng, 102);
+    expect(state.phase).toBe('drafting');
+
+    state = { ...state, usedWhiteIds: ['w1', 'w2', 'w3', 'w4'] };
+    const first = completePlayerDraft(state, 'p1', ['w1', 'w2'], ['w1', 'w2', 'w3'], 103);
+    expect(first.allReady).toBe(false);
+    expect(first.state.usedWhiteIds).not.toContain('w3');
+    expect(first.state.usedWhiteIds).toContain('w1');
+
+    const second = completePlayerDraft(first.state, 'p2', ['w4'], ['w4'], 104);
+    expect(second.allReady).toBe(true);
+  });
+
   it('handles late joiners and promotes them next round', () => {
     let state = createInitialRoomState('ROOM', 'p1', 'Alice', [testPack], 100);
     state = addOrReconnectPlayer(state, 'p2', 'Bob', 101).state;
@@ -136,6 +155,7 @@ describe('game engine', () => {
     state = addOrReconnectPlayer(state, 'p2', 'Bob', 101).state;
     state = updateSettings(state, { roundTimerSeconds: 30 }, 102);
     state = startGame(state, [testPack], fixedRng, 1000);
+    state = startNextRound(state, [testPack], fixedRng, 1000);
 
     // No submissions yet -> starts next round when timer expires
     const expired = handleTimerExpiry(state, [testPack], fixedRng, 40_000);

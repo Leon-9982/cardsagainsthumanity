@@ -1,6 +1,6 @@
 import type { BlackCard, WhiteCard } from '../data/types';
 
-export type Phase = 'lobby' | 'picking' | 'judging' | 'round_end' | 'game_over';
+export type Phase = 'lobby' | 'drafting' | 'picking' | 'judging' | 'round_end' | 'game_over';
 
 export interface Player {
   id: string;
@@ -8,6 +8,7 @@ export interface Player {
   score: number;
   online: boolean;
   isLateJoiner: boolean;
+  hasDrafted: boolean;
   hasSubmitted: boolean;
   lastSeen: number;
 }
@@ -80,6 +81,7 @@ export type ClientAction =
   | { type: 'update_settings'; playerId: string; settings: Partial<RoomSettings> }
   | { type: 'sync_packs'; playerId: string; packs: PackSummary[] }
   | { type: 'start_game'; playerId: string }
+  | { type: 'submit_draft'; playerId: string; cards: WhiteCard[] }
   | { type: 'submit_cards'; playerId: string; cards: WhiteCard[] }
   | { type: 'reveal_submission'; playerId: string; submissionId: string }
   | { type: 'pick_winner'; playerId: string; submissionId: string }
@@ -97,6 +99,15 @@ export interface PrivateHandMessage {
   cards: WhiteCard[];
 }
 
+export interface PrivateDraftMessage {
+  type: 'draft_pool';
+  roomCode: string;
+  playerId: string;
+  cards: WhiteCard[];
+}
+
+export type PrivatePlayerMessage = PrivateHandMessage | PrivateDraftMessage;
+
 export interface PresenceMessage {
   playerId: string;
   playerName: string;
@@ -109,7 +120,7 @@ export const REACTION_EMOJIS = ['😂', '💀', '🔥', '😬', '👑'] as const
 
 export const DEFAULT_SETTINGS: RoomSettings = {
   targetScore: 7,
-  handSize: 7,
+  handSize: 10,
   roundTimerSeconds: 60,
   selectedPackIds: ['base-18plus', 'late-night-chaos'],
 };

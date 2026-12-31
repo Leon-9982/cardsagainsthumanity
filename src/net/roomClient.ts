@@ -1,6 +1,7 @@
 import type { CardPack, WhiteCard } from '../data/types';
 import {
   addOrReconnectPlayer,
+  completePlayerDraft,
   createInitialRoomState,
   drawWhiteCards,
   forceAdvanceRound,
@@ -18,10 +19,12 @@ import {
   updateSettings,
 } from '../game/engine';
 import {
+  loadDraftPool,
   loadHand,
   loadHostSecrets,
   loadRoomSnapshot,
   saveActiveRoom,
+  saveDraftPool,
   saveHand,
   saveHostSecrets,
   saveRoomSnapshot,
@@ -32,7 +35,9 @@ import type {
   ClientAction,
   EmojiReaction,
   PresenceMessage,
+  PrivateDraftMessage,
   PrivateHandMessage,
+  PrivatePlayerMessage,
   RoomSettings,
   RoomState,
 } from '../game/types';
@@ -43,6 +48,7 @@ export type TransportMode = 'mqtt' | 'local';
 export interface RoomClientEvents {
   onState: (state: RoomState | null) => void;
   onHand: (cards: WhiteCard[]) => void;
+  onDraftPool: (cards: WhiteCard[]) => void;
   onConnection: (status: MqttStatus, brokerUrl?: string) => void;
   onChat: (msg: ChatMessage) => void;
   onReaction: (reaction: EmojiReaction) => void;
@@ -67,7 +73,8 @@ export class RoomClient {
 
   private state: RoomState | null = null;
   private myHand: WhiteCard[] = [];
-  private hostSecrets: HostSecrets = { submissionOwners: {}, handsByPlayer: {} };
+  private myDraftPool: WhiteCard[] = [];
+  private hostSecrets: HostSecrets = { submissionOwners: {}, handsByPlayer: {}, draftPoolsByPlayer: {} };
   private lastHostSeenAt = Date.now();
   private heartbeatTimer: number | null = null;
   private watchdogTimer: number | null = null;
@@ -119,6 +126,10 @@ export class RoomClient {
     return this.myHand;
   }
 
+  getDraftPool(): WhiteCard[] {
+    return this.myDraftPool;
+  }
+
   getMode(): TransportMode {
     return this.mode;
   }
@@ -134,7 +145,8 @@ export class RoomClient {
     this.isCreating = true;
     this.receivedRetainedState = false;
     this.myHand = [];
-    this.hostSecrets = { submissionOwners: {}, handsByPlayer: {} };
+    this.myDraftPool = [];
+    this.hostSecrets = { submissionOwners: {}, handsByPlayer: {}, draftPoolsByPlayer: {} };
 
     const initial = createInitialRoomState(
       this.roomCode,
@@ -156,14 +168,17 @@ export class RoomClient {
 
     const cachedState = loadRoomSnapshot(this.roomCode);
     const cachedHand = loadHand(this.roomCode);
+    const cachedDraft = loadDraftPool(this.roomCode);
     const cachedSecrets = loadHostSecrets(this.roomCode);
     this.myHand = cachedHand;
+    this.myDraftPool = cachedDraft;
     this.hostSecrets = cachedSecrets;
     if (cachedState) {
       this.state = cachedState;
       this.events.onState(cachedState);
     }
     this.events.onHand(cachedHand);
+    this.events.onDraftPool(cachedDraft);
     saveActiveRoom(this.roomCode);
     this.connectTransport();
   }
@@ -188,8 +203,10 @@ export class RoomClient {
     this.roomCode = null;
     this.state = null;
     this.myHand = [];
+    this.myDraftPool = [];
     this.events.onState(null);
     this.events.onHand([]);
+    this.events.onDraftPool([]);
     this.events.onConnection('disconnected');
   }
 
@@ -218,6 +235,18 @@ export class RoomClient {
 
   startGame(): void {
     this.dispatchAction({ type: 'start_game', playerId: this.playerId });
+  }
+
+  submitDraft(cards: WhiteCard[]): void {
+    this.myHand = cards;
+    this.myDraftPool = [];
+    if (this.roomCode) {
+      saveHand(this.roomCode, cards);
+      saveDraftPool(this.roomCode, []);
+    }
+    this.events.onHand(cards);
+    this.events.onDraftPool([]);
+    this.dispatchAction({ type: 'submit_draft', playerId: this.playerId, cards });
   }
 
   submitCards(cards: WhiteCard[]): void {
@@ -438,6 +467,61 @@ export class RoomClient {
     this.publishJson(this.topic(`private/${playerId}`), msg);
   }
 
+  private sendDraftPoolToPlayer(playerId: string, cards: WhiteCard[]): void {
+    this.hostSecrets.draftPoolsByPlayer[playerId] = cards;
+    if (this.roomCode) saveHostSecrets(this.roomCode, this.hostSecrets);
+
+    if (playerId === this.playerId) {
+      this.myDraftPool = cards;
+      if (this.roomCode) saveDraftPool(this.roomCode, cards);
+      this.events.onDraftPool(cards);
+      return;
+    }
+
+    const msg: PrivateDraftMessage = {
+      type: 'draft_pool',
+      roomCode: this.roomCode ?? '',
+      playerId,
+      cards,
+    };
+    this.publishJson(this.topic(`private/${playerId}`), msg);
+  }
+
+  private dealDraftPoolToPlayer(state: RoomState, playerId: string): RoomState {
+    const existingPool = this.hostSecrets.draftPoolsByPlayer[playerId];
+    if (existingPool && existingPool.length > 0) {
+      this.sendDraftPoolToPlayer(playerId, existingPool);
+      return state;
+    }
+    const poolSize = Math.max(state.settings.handSize + 4, state.settings.handSize * 2);
+    const res = drawWhiteCards(
+      this.packsProvider(),
+      state.settings.selectedPackIds,
+      state.usedWhiteIds,
+      poolSize,
+    );
+    this.sendDraftPoolToPlayer(playerId, res.drawn);
+    return { ...state, usedWhiteIds: res.usedWhiteIds };
+  }
+
+  private finalizeUnfinishedDrafts(state: RoomState): RoomState {
+    let next = state;
+    for (const player of next.players) {
+      const existingHand = this.hostSecrets.handsByPlayer[player.id] ?? [];
+      if (player.hasDrafted || existingHand.length > 0) continue;
+      const pool = this.hostSecrets.draftPoolsByPlayer[player.id] ?? [];
+      if (pool.length === 0) continue;
+      const chosen = pool.slice(0, next.settings.handSize);
+      const chosenIds = chosen.map((c) => c.id);
+      const poolIds = pool.map((c) => c.id);
+      delete this.hostSecrets.draftPoolsByPlayer[player.id];
+      this.sendHandToPlayer(player.id, next.roundNumber, chosen);
+      next = completePlayerDraft(next, player.id, chosenIds, poolIds).state;
+    }
+    if (this.roomCode) saveHostSecrets(this.roomCode, this.hostSecrets);
+    return next;
+  }
+
   private refillAllHands(state: RoomState): RoomState {
     const packs = this.packsProvider();
     let usedWhiteIds = [...state.usedWhiteIds];
@@ -503,11 +587,15 @@ export class RoomClient {
     }
 
     if (topic === this.topic(`private/${this.playerId}`)) {
-      const msg = data as PrivateHandMessage;
+      const msg = data as PrivatePlayerMessage;
       if (msg?.type === 'hand' && Array.isArray(msg.cards)) {
         this.myHand = msg.cards;
         saveHand(this.roomCode, msg.cards);
         this.events.onHand(msg.cards);
+      } else if (msg?.type === 'draft_pool' && Array.isArray(msg.cards)) {
+        this.myDraftPool = msg.cards;
+        saveDraftPool(this.roomCode, msg.cards);
+        this.events.onDraftPool(msg.cards);
       }
       return;
     }
@@ -557,24 +645,36 @@ export class RoomClient {
       case 'join': {
         const res = addOrReconnectPlayer(next, action.playerId, action.playerName);
         next = res.state;
-        this.broadcastState(next);
-        if (next.phase !== 'lobby' && next.phase !== 'game_over') {
+        const playerObj = next.players.find((p) => p.id === action.playerId);
+        if (next.phase === 'drafting' && playerObj && !playerObj.hasDrafted) {
+          next = this.dealDraftPoolToPlayer(next, action.playerId);
+        } else if (next.phase !== 'lobby' && next.phase !== 'game_over') {
           const existing = this.hostSecrets.handsByPlayer[action.playerId];
           if (existing && existing.length > 0) {
             this.sendHandToPlayer(action.playerId, next.roundNumber, existing);
+          } else if (playerObj && !playerObj.hasDrafted) {
+            // Give late joiners a draft pool to pick their starting hand before next round.
+            next = this.dealDraftPoolToPlayer(next, action.playerId);
           } else {
             next = this.refillAllHands(next);
-            this.broadcastState(next);
           }
         }
+        this.broadcastState(next);
         return;
       }
 
       case 'request_hand': {
-        if (next.phase !== 'lobby' && next.phase !== 'game_over') {
+        const playerObj = next.players.find((p) => p.id === action.playerId);
+        if (next.phase === 'drafting' && playerObj && !playerObj.hasDrafted) {
+          next = this.dealDraftPoolToPlayer(next, action.playerId);
+          this.broadcastState(next);
+        } else if (next.phase !== 'lobby' && next.phase !== 'game_over') {
           const existing = this.hostSecrets.handsByPlayer[action.playerId] ?? [];
           if (existing.length > 0) {
             this.sendHandToPlayer(action.playerId, next.roundNumber, existing);
+          } else if (playerObj && !playerObj.hasDrafted) {
+            next = this.dealDraftPoolToPlayer(next, action.playerId);
+            this.broadcastState(next);
           } else {
             next = this.refillAllHands(next);
             this.broadcastState(next);
@@ -600,9 +700,33 @@ export class RoomClient {
       case 'start_game': {
         if (action.playerId !== next.hostId) return;
         if (next.players.length < 2) return;
-        this.hostSecrets = { submissionOwners: {}, handsByPlayer: {} };
+        this.hostSecrets = { submissionOwners: {}, handsByPlayer: {}, draftPoolsByPlayer: {} };
         next = startGame(next, packs);
-        next = this.refillAllHands(next);
+        for (const player of next.players) {
+          next = this.dealDraftPoolToPlayer(next, player.id);
+        }
+        this.broadcastState(next);
+        return;
+      }
+
+      case 'submit_draft': {
+        const player = next.players.find((p) => p.id === action.playerId);
+        if (!player || player.hasDrafted) return;
+        if (action.cards.length !== next.settings.handSize) return;
+        const pool = this.hostSecrets.draftPoolsByPlayer[action.playerId] ?? action.cards;
+        delete this.hostSecrets.draftPoolsByPlayer[action.playerId];
+        this.sendHandToPlayer(action.playerId, next.roundNumber, action.cards);
+        const draftRes = completePlayerDraft(
+          next,
+          action.playerId,
+          action.cards.map((c) => c.id),
+          pool.map((c) => c.id),
+        );
+        next = draftRes.state;
+        if (draftRes.allReady) {
+          next = startNextRound(next, packs);
+          next = this.refillAllHands(next);
+        }
         this.broadcastState(next);
         return;
       }
@@ -638,6 +762,7 @@ export class RoomClient {
         if (action.playerId !== next.hostId && action.playerId !== next.czarId) return;
         if (next.phase !== 'round_end') return;
         this.hostSecrets.submissionOwners = {};
+        next = this.finalizeUnfinishedDrafts(next);
         next = startNextRound(next, packs);
         next = this.refillAllHands(next);
         this.broadcastState(next);
@@ -646,8 +771,11 @@ export class RoomClient {
 
       case 'restart_game': {
         if (action.playerId !== next.hostId) return;
-        this.hostSecrets = { submissionOwners: {}, handsByPlayer: {} };
+        this.hostSecrets = { submissionOwners: {}, handsByPlayer: {}, draftPoolsByPlayer: {} };
         saveHostSecrets(this.roomCode, this.hostSecrets);
+        this.myDraftPool = [];
+        saveDraftPool(this.roomCode, []);
+        this.events.onDraftPool([]);
         next = restartGame(next);
         this.broadcastState(next);
         return;
@@ -657,6 +785,7 @@ export class RoomClient {
         if (action.playerId !== next.hostId) return;
         next = kickPlayer(next, action.targetPlayerId, packs);
         delete this.hostSecrets.handsByPlayer[action.targetPlayerId];
+        delete this.hostSecrets.draftPoolsByPlayer[action.targetPlayerId];
         saveHostSecrets(this.roomCode, this.hostSecrets);
         this.broadcastState(next);
         return;
@@ -665,10 +794,17 @@ export class RoomClient {
       case 'force_advance': {
         if (action.playerId !== next.hostId) return;
         const prevPhase = next.phase;
-        next = forceAdvanceRound(next, packs);
-        if (prevPhase === 'judging' || prevPhase === 'round_end') {
-          this.hostSecrets.submissionOwners = {};
+        if (prevPhase === 'drafting') {
+          next = this.finalizeUnfinishedDrafts(next);
+          next = startNextRound({ ...next, roundEndsAt: null }, packs);
           next = this.refillAllHands(next);
+        } else {
+          next = forceAdvanceRound(next, packs);
+          if (prevPhase === 'judging' || prevPhase === 'round_end') {
+            next = this.finalizeUnfinishedDrafts(next);
+            this.hostSecrets.submissionOwners = {};
+            next = this.refillAllHands(next);
+          }
         }
         this.broadcastState(next);
         return;
@@ -688,6 +824,13 @@ export class RoomClient {
     this.heartbeatTimer = window.setInterval(() => {
       this.publishPresence(true);
       if (this.isHost() && this.state) {
+        if (this.state.phase === 'drafting' && this.state.roundEndsAt && Date.now() >= this.state.roundEndsAt) {
+          let finalized = this.finalizeUnfinishedDrafts(this.state);
+          finalized = startNextRound({ ...finalized, roundEndsAt: null }, this.packsProvider());
+          finalized = this.refillAllHands(finalized);
+          this.broadcastState(finalized);
+          return;
+        }
         const expired = handleTimerExpiry(this.state, this.packsProvider());
         if (expired !== this.state) {
           this.broadcastState(expired);
