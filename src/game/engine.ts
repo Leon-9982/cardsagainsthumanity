@@ -59,6 +59,7 @@ export function createInitialRoomState(
   hostName: string,
   packs: CardPack[],
   now = Date.now(),
+  hostAvatarId = 'chill',
 ): RoomState {
   const packIds = packs.map((p) => p.id);
   const settings: RoomSettings = {
@@ -76,6 +77,7 @@ export function createInitialRoomState(
       {
         id: hostId,
         name: hostName.trim() || 'Host',
+        avatarId: hostAvatarId || 'chill',
         score: 0,
         online: true,
         isLateJoiner: false,
@@ -111,14 +113,17 @@ export function addOrReconnectPlayer(
   playerId: string,
   playerName: string,
   now = Date.now(),
+  avatarId = 'chill',
 ): { state: RoomState; isNew: boolean } {
   const cleanName = playerName.trim().slice(0, 20) || 'Player';
+  const cleanAvatar = avatarId || 'chill';
   const idx = state.players.findIndex((p) => p.id === playerId);
   if (idx >= 0) {
     const updated = [...state.players];
     updated[idx] = {
       ...updated[idx],
       name: cleanName,
+      avatarId: cleanAvatar || updated[idx].avatarId || 'chill',
       online: true,
       lastSeen: now,
     };
@@ -129,6 +134,7 @@ export function addOrReconnectPlayer(
   const player: Player = {
     id: playerId,
     name: cleanName,
+    avatarId: cleanAvatar,
     score: 0,
     online: true,
     isLateJoiner,

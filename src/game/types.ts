@@ -5,6 +5,7 @@ export type Phase = 'lobby' | 'picking' | 'judging' | 'round_end' | 'game_over';
 export interface Player {
   id: string;
   name: string;
+  avatarId: string;
   score: number;
   online: boolean;
   isLateJoiner: boolean;
@@ -75,7 +76,7 @@ export interface RoomState {
 }
 
 export type ClientAction =
-  | { type: 'join'; playerId: string; playerName: string }
+  | { type: 'join'; playerId: string; playerName: string; avatarId?: string }
   | { type: 'request_hand'; playerId: string }
   | { type: 'update_settings'; playerId: string; settings: Partial<RoomSettings> }
   | { type: 'sync_packs'; playerId: string; packs: PackSummary[] }

@@ -7,9 +7,11 @@ import {
   clearRoomCache,
   getOrCreatePlayerId,
   loadActiveRoom,
+  loadAvatarId,
   loadCustomBrokerUrl,
   loadCustomPacks,
   loadPlayerName,
+  saveAvatarId,
   saveCustomBrokerUrl,
   saveCustomPacks,
   savePlayerName,
@@ -23,6 +25,7 @@ import {
 import type { MqttStatus } from './net/mqttClient';
 import { RoomClient, type TransportMode } from './net/roomClient';
 import './style.css';
+import { AVATARS, renderAvatarSvg } from './ui/avatars';
 import { renderQrSvg } from './ui/qr';
 
 const appEl = document.getElementById('app')!;
@@ -33,6 +36,7 @@ const urlLocal = params.get('local') === '1';
 
 const playerId = getOrCreatePlayerId();
 let playerName = loadPlayerName();
+let playerAvatarId = loadAvatarId();
 let customPacks: CardPack[] = loadCustomPacks();
 let customBrokerUrl = loadCustomBrokerUrl();
 let transportMode: TransportMode = urlLocal ? 'local' : 'mqtt';
@@ -41,6 +45,7 @@ let showAdvanced = urlLocal;
 let roomState: RoomState | null = null;
 let myHand: WhiteCard[] = [];
 let selectedCardIds: string[] = [];
+let handFocusIndex = 0;
 let lastRoundNumber = 0;
 let lastPhase: RoomState['phase'] | null = null;
 let connStatus: MqttStatus = 'disconnected';
@@ -57,10 +62,13 @@ let joinCodeInput = urlRoom;
 let pendingNotice: string | null = null;
 let lastWinnerPlayedForRound = 0;
 let prevRevealedIds = new Set<string>();
-let justRevealedIds = new Set<string>();
+let prevSubmittedPlayerIds = new Set<string>();
+let throwingPlayerIds = new Set<string>();
 let seenHandCardIds = new Set<string>();
 let drawerJustOpened = false;
 let tickSecondPlayed = -1;
+let swipeStartX: number | null = null;
+let swipeStartY: number | null = null;
 
 function getAllPacks(): CardPack[] {
   return [...DEFAULT_PACKS, ...customPacks];
@@ -103,6 +111,76 @@ const reactionLayer = document.createElement('div');
 reactionLayer.className = 'reaction-layer';
 document.body.appendChild(reactionLayer);
 
+const fxLayer = document.createElement('div');
+fxLayer.className = 'fx-layer';
+document.body.appendChild(fxLayer);
+
+function spawnFlyingCard(fromRect: DOMRect, toRect: DOMRect, durationMs = 520, rotateEnd = 6): void {
+  const card = document.createElement('div');
+  card.className = 'flying-card';
+  const startX = fromRect.left + fromRect.width / 2 - 33;
+  const startY = fromRect.top + fromRect.height / 2 - 45;
+  const endX = toRect.left + toRect.width / 2 - 33;
+  const endY = toRect.top + toRect.height / 2 - 45;
+
+  card.style.left = `${startX}px`;
+  card.style.top = `${startY}px`;
+  fxLayer.appendChild(card);
+
+  const dx = endX - startX;
+  const dy = endY - startY;
+  const anim = card.animate(
+    [
+      { transform: 'translate3d(0, 0, 0) scale(0.85) rotate(-8deg)', opacity: 0.95 },
+      {
+        transform: `translate3d(${dx * 0.55}px, ${dy * 0.45 - 32}px, 0) scale(1.05) rotate(${rotateEnd * 0.4}deg)`,
+        opacity: 1,
+      },
+      { transform: `translate3d(${dx}px, ${dy}px, 0) scale(0.95) rotate(${rotateEnd}deg)`, opacity: 0.9 },
+    ],
+    {
+      duration: durationMs,
+      easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+      fill: 'forwards',
+    },
+  );
+  anim.onfinish = () => card.remove();
+  window.setTimeout(() => card.remove(), durationMs + 120);
+}
+
+function animateOpponentThrow(oppPlayerId: string): void {
+  const seatEl = document.querySelector(`[data-seat-id="${CSS.escape(oppPlayerId)}"]`);
+  const pileEl = document.querySelector('.center-pile-zone');
+  if (seatEl && pileEl) {
+    const fromRect = seatEl.getBoundingClientRect();
+    const toRect = pileEl.getBoundingClientRect();
+    spawnFlyingCard(fromRect, toRect, 560, (Math.random() - 0.5) * 20);
+    sfx.playCardSubmit();
+  }
+}
+
+function animateDrawFromSpareDeck(count: number): void {
+  const deckEl = document.querySelector('.white-deck');
+  if (!deckEl) return;
+  const fromRect = deckEl.getBoundingClientRect();
+  const toRect = new DOMRect(window.innerWidth / 2 - 40, window.innerHeight - 170, 80, 100);
+  const capped = Math.min(count, 4);
+  for (let i = 0; i < capped; i++) {
+    window.setTimeout(() => {
+      spawnFlyingCard(fromRect, toRect, 480, (i - 1.5) * 6);
+      sfx.playCardFlip();
+    }, i * 110);
+  }
+}
+
+function animateSelfPlayToPile(): void {
+  const pileEl = document.querySelector('.center-pile-zone');
+  if (!pileEl) return;
+  const fromRect = new DOMRect(window.innerWidth / 2 - 40, window.innerHeight - 180, 80, 100);
+  const toRect = pileEl.getBoundingClientRect();
+  spawnFlyingCard(fromRect, toRect, 460, (Math.random() - 0.5) * 14);
+}
+
 function spawnFloatingReaction(r: EmojiReaction): void {
   sfx.playReaction();
   const node = document.createElement('div');
@@ -117,13 +195,29 @@ function spawnFloatingReaction(r: EmojiReaction): void {
 const client = new RoomClient(playerId, playerName || 'Player', getAllPacks, {
   onState: (next) => {
     const prev = roomState;
+    const newlySubmittedOpponents: string[] = [];
+
+    if (next && prev && next.roundNumber === prev.roundNumber && next.phase !== 'lobby') {
+      for (const p of next.players) {
+        if (
+          p.id !== playerId &&
+          p.hasSubmitted &&
+          !prevSubmittedPlayerIds.has(p.id)
+        ) {
+          newlySubmittedOpponents.push(p.id);
+        }
+      }
+    }
+
     roomState = next;
     if (!next) {
       selectedCardIds = [];
+      handFocusIndex = 0;
       lastRoundNumber = 0;
       lastPhase = null;
       prevRevealedIds.clear();
-      justRevealedIds.clear();
+      prevSubmittedPlayerIds.clear();
+      throwingPlayerIds.clear();
       seenHandCardIds.clear();
       render();
       return;
@@ -132,30 +226,49 @@ const client = new RoomClient(playerId, playerName || 'Player', getAllPacks, {
     if (next.roundNumber !== lastRoundNumber) {
       lastRoundNumber = next.roundNumber;
       selectedCardIds = [];
+      handFocusIndex = 0;
       prevRevealedIds.clear();
-      justRevealedIds.clear();
+      prevSubmittedPlayerIds.clear();
       tickSecondPlayed = -1;
     }
 
-    // Play flip sound and animate only submissions that just revealed.
-    if (next.phase === 'judging') {
-      const nowRevealed = new Set(next.submissions.filter((s) => s.revealed).map((s) => s.submissionId));
-      const newlyRevealed = new Set<string>();
-      for (const id of nowRevealed) {
-        if (!prevRevealedIds.has(id)) {
-          newlyRevealed.add(id);
-        }
-      }
-      if (newlyRevealed.size > 0) {
-        sfx.playCardFlip();
-      }
-      justRevealedIds = newlyRevealed;
-      prevRevealedIds = nowRevealed;
-    } else {
-      justRevealedIds.clear();
+    // Track submitted player IDs for one-shot opponent throw animations.
+    const currentSubmitted = new Set(
+      next.players.filter((p) => p.hasSubmitted).map((p) => p.id),
+    );
+    prevSubmittedPlayerIds = currentSubmitted;
+
+    for (const oppId of newlySubmittedOpponents) {
+      throwingPlayerIds.add(oppId);
+      window.setTimeout(() => {
+        throwingPlayerIds.delete(oppId);
+        const fig = document.querySelector(`[data-seat-id="${CSS.escape(oppId)}"] .avatar-fig`);
+        fig?.classList.remove('throwing');
+      }, 620);
     }
 
-    if ((next.phase === 'round_end' || next.phase === 'game_over') && next.roundNumber !== lastWinnerPlayedForRound) {
+    // Play flip sound when a new submission is revealed.
+    if (next.phase === 'judging') {
+      const nowRevealed = new Set(
+        next.submissions.filter((s) => s.revealed).map((s) => s.submissionId),
+      );
+      let anyNew = false;
+      for (const id of nowRevealed) {
+        if (!prevRevealedIds.has(id)) {
+          anyNew = true;
+          break;
+        }
+      }
+      if (anyNew) {
+        sfx.playCardFlip();
+      }
+      prevRevealedIds = nowRevealed;
+    }
+
+    if (
+      (next.phase === 'round_end' || next.phase === 'game_over') &&
+      next.roundNumber !== lastWinnerPlayedForRound
+    ) {
       if (prev && prev.phase === 'judging') {
         lastWinnerPlayedForRound = next.roundNumber;
         sfx.playWinner();
@@ -177,12 +290,28 @@ const client = new RoomClient(playerId, playerName || 'Player', getAllPacks, {
     }
 
     render();
+
+    // Fire opponent card-throw animations after painting the table.
+    if (newlySubmittedOpponents.length > 0) {
+      requestAnimationFrame(() => {
+        for (const oppId of newlySubmittedOpponents) {
+          animateOpponentThrow(oppId);
+        }
+      });
+    }
   },
   onHand: (cards) => {
+    const newCount = cards.filter((c) => !seenHandCardIds.has(c.id)).length;
     myHand = cards;
     const validIds = new Set(cards.map((c) => c.id));
     selectedCardIds = selectedCardIds.filter((id) => validIds.has(id));
+    if (handFocusIndex >= myHand.length) {
+      handFocusIndex = Math.max(0, myHand.length - 1);
+    }
     render();
+    if (newCount > 0 && roomState?.phase === 'picking') {
+      requestAnimationFrame(() => animateDrawFromSpareDeck(newCount));
+    }
   },
   onConnection: (status, brokerUrl) => {
     connStatus = status;
@@ -220,6 +349,7 @@ const client = new RoomClient(playerId, playerName || 'Player', getAllPacks, {
 });
 
 client.setCustomBrokerUrl(customBrokerUrl);
+client.setAvatarId(playerAvatarId);
 
 function buildInviteUrl(roomCode: string): string {
   const url = new URL(window.location.href);
@@ -257,6 +387,20 @@ function updateChatBadge(): void {
 window.addEventListener('pointerdown', () => sfx.unlock(), { once: true });
 window.addEventListener('touchstart', () => sfx.unlock(), { once: true });
 
+// Keyboard navigation for PC hand carousel.
+window.addEventListener('keydown', (ev) => {
+  if (!roomState || roomState.phase !== 'picking' || activeDrawer !== 'none') return;
+  const tag = (ev.target as HTMLElement)?.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+  if (ev.key === 'ArrowLeft') {
+    ev.preventDefault();
+    stepHandFocus(-1);
+  } else if (ev.key === 'ArrowRight') {
+    ev.preventDefault();
+    stepHandFocus(1);
+  }
+});
+
 // Round countdown timer updater (no full re-render per second).
 window.setInterval(() => {
   if (!roomState || roomState.phase !== 'picking' || !roomState.roundEndsAt) return;
@@ -289,7 +433,7 @@ function ensurePlayerName(): string | null {
 function formatBlackCardHtml(card: BlackCard, selected: WhiteCard[]): string {
   let idx = 0;
   const escaped = escapeHtml(card.text);
-  const replaced = escaped.replace(/_/g, () => {
+  return escaped.replace(/_/g, () => {
     const picked = selected[idx++];
     if (picked) {
       const clean = picked.text.replace(/\.$/, '');
@@ -297,7 +441,23 @@ function formatBlackCardHtml(card: BlackCard, selected: WhiteCard[]): string {
     }
     return '<span class="blank-slot">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</span>';
   });
-  return replaced;
+}
+
+function getSelectedWhiteCards(): WhiteCard[] {
+  return selectedCardIds
+    .map((id) => myHand.find((c) => c.id === id))
+    .filter((c): c is WhiteCard => !!c);
+}
+
+function countRemainingCards(state: RoomState): { whiteLeft: number; blackLeft: number } {
+  const selectedSet = new Set(state.settings.selectedPackIds);
+  const activePacks = state.availablePacks.filter((p) => selectedSet.has(p.id));
+  const totalWhite = activePacks.reduce((s, p) => s + p.whiteCount, 0);
+  const totalBlack = activePacks.reduce((s, p) => s + p.blackCount, 0);
+  return {
+    whiteLeft: Math.max(0, totalWhite - state.usedWhiteIds.length),
+    blackLeft: Math.max(0, totalBlack - state.usedBlackIds.length),
+  };
 }
 
 function renderHome(): string {
@@ -325,6 +485,20 @@ function renderHome(): string {
       `
           : ''
       }
+
+      <div class="panel">
+        <div class="panel-label">Choose Your Avatar</div>
+        <div class="avatar-picker-grid">
+          ${AVATARS.map(
+            (a) => `
+            <button class="avatar-option ${playerAvatarId === a.id ? 'selected' : ''}" data-action="pick-avatar" data-avatar-id="${a.id}" type="button">
+              ${renderAvatarSvg(a.id, { size: 54 })}
+              <span>${escapeHtml(a.label)}</span>
+            </button>
+          `,
+          ).join('')}
+        </div>
+      </div>
 
       <div class="panel">
         <div class="panel-label">Your Name</div>
@@ -405,6 +579,9 @@ function renderLobby(state: RoomState): string {
   const isHost = state.hostId === playerId;
   const selectedSet = new Set(state.settings.selectedPackIds);
   const canStart = isHost && state.players.length >= 2;
+  const activePacks = state.availablePacks.filter((p) => selectedSet.has(p.id));
+  const totalBlack = activePacks.reduce((sum, p) => sum + p.blackCount, 0);
+  const totalWhite = activePacks.reduce((sum, p) => sum + p.whiteCount, 0);
 
   return `
     <main class="lobby-grid">
@@ -428,6 +605,7 @@ function renderLobby(state: RoomState): string {
                 (p) => `
               <div class="player-row">
                 <div class="player-meta">
+                  <span class="mini-avatar">${renderAvatarSvg(p.avatarId, { size: 28, isAway: !p.online })}</span>
                   <span class="conn-dot ${p.online ? 'connected' : 'disconnected'}"></span>
                   <span class="player-name">${escapeHtml(p.name)}${p.id === playerId ? ' (You)' : ''}</span>
                   ${p.id === state.hostId ? '<span class="tag tag-host">Host</span>' : ''}
@@ -495,12 +673,7 @@ function renderLobby(state: RoomState): string {
                 : ''
             }
           </div>
-          ${(() => {
-            const activePacks = state.availablePacks.filter((p) => selectedSet.has(p.id));
-            const totalBlack = activePacks.reduce((sum, p) => sum + p.blackCount, 0);
-            const totalWhite = activePacks.reduce((sum, p) => sum + p.whiteCount, 0);
-            return `<p class="hint" style="margin:0">${totalBlack} black · ${totalWhite} white selected (${activePacks.length}/${state.availablePacks.length} decks)</p>`;
-          })()}
+          <p class="hint" style="margin:0">${totalBlack} black · ${totalWhite} white selected (${activePacks.length}/${state.availablePacks.length} decks)</p>
           <div class="pack-list">
             ${state.availablePacks
               .map(
@@ -530,20 +703,106 @@ function renderLobby(state: RoomState): string {
   `;
 }
 
+function renderHandCarouselInner(state: RoomState): string {
+  const me = state.players.find((p) => p.id === playerId);
+  const locked = !!me?.hasSubmitted;
+  const total = myHand.length;
+  if (total === 0) {
+    return `<div class="hand-counter-pill">Waiting for cards…</div>`;
+  }
+  const focus = Math.max(0, Math.min(total - 1, handFocusIndex));
+  const isMobile = window.innerWidth < 640;
+  const spacing = isMobile ? 104 : 138;
+
+  const cardsHtml = myHand
+    .map((card, i) => {
+      const offset = i - focus;
+      const abs = Math.abs(offset);
+      const orderIdx = selectedCardIds.indexOf(card.id);
+      const isSelected = orderIdx >= 0;
+      const visible = abs <= (isMobile ? 2 : 3);
+      if (!visible) return '';
+
+      const tx = offset * spacing;
+      const ty = abs * abs * 9 + (isSelected ? -26 : 0);
+      const rot = offset * 7;
+      const scale = Math.max(0.76, 1 - abs * 0.08) * (isSelected ? 1.04 : 1);
+      const zIndex = isSelected ? 18 : 12 - abs;
+      const opacity = abs > 2 ? 0.52 : 1 - abs * 0.12;
+
+      return `
+        <button
+          class="hand-fan-card ${isSelected ? 'is-selected' : ''} ${locked ? 'locked' : ''}"
+          style="transform: translate3d(${tx}px, ${ty}px, 0) rotate(${rot}deg) scale(${scale}); z-index: ${zIndex}; opacity: ${opacity};"
+          data-action="hand-card-tap"
+          data-card-index="${i}"
+          data-card-id="${escapeHtml(card.id)}"
+          ${locked ? 'disabled' : ''}
+          type="button"
+        >
+          <span>${escapeHtml(card.text)}</span>
+          <span class="card-brand">${escapeHtml(card.packName || 'Cards Against Humanity')}</span>
+          ${isSelected ? `<span class="order-badge">${orderIdx + 1}</span>` : ''}
+        </button>
+      `;
+    })
+    .join('');
+
+  return `
+    <div class="hand-carousel-stage" id="hand-carousel-stage">
+      <button class="hand-arrow-btn prev" data-action="hand-prev" ${focus <= 0 ? 'disabled' : ''} aria-label="Previous card" type="button">‹</button>
+      ${cardsHtml}
+      <button class="hand-arrow-btn next" data-action="hand-next" ${focus >= total - 1 ? 'disabled' : ''} aria-label="Next card" type="button">›</button>
+    </div>
+    <div class="hand-counter-pill">${focus + 1} / ${total}${selectedCardIds.length > 0 ? ` · ${selectedCardIds.length} picked` : ''}</div>
+  `;
+}
+
+function updateHandCarouselAndPreview(): void {
+  if (!roomState || roomState.phase !== 'picking') return;
+  const shell = document.getElementById('hand-carousel-shell');
+  if (shell) {
+    shell.innerHTML = renderHandCarouselInner(roomState);
+  }
+  const black = roomState.currentBlackCard;
+  const blackTextEl = document.getElementById('active-black-text');
+  if (black && blackTextEl) {
+    const isCzar = roomState.czarId === playerId;
+    blackTextEl.innerHTML = formatBlackCardHtml(black, !isCzar ? getSelectedWhiteCards() : []);
+  }
+  const playBtn = document.querySelector('[data-action="submit-cards"]') as HTMLButtonElement | null;
+  if (playBtn && black) {
+    playBtn.disabled = selectedCardIds.length !== black.pick;
+    playBtn.textContent = `Play (${selectedCardIds.length}/${black.pick})`;
+  }
+}
+
+function stepHandFocus(delta: number): void {
+  if (myHand.length === 0) return;
+  const next = Math.max(0, Math.min(myHand.length - 1, handFocusIndex + delta));
+  if (next === handFocusIndex) return;
+  handFocusIndex = next;
+  sfx.playCardSelect();
+  updateHandCarouselAndPreview();
+}
+
 function renderGameTable(state: RoomState): string {
   const me = state.players.find((p) => p.id === playerId);
+  const opponents = state.players.filter((p) => p.id !== playerId);
   const czar = state.players.find((p) => p.id === state.czarId);
   const isCzar = state.czarId === playerId;
   const isHost = state.hostId === playerId;
   const black = state.currentBlackCard;
   const pickCount = black?.pick ?? 1;
-  const selectedCards = selectedCardIds
-    .map((id) => myHand.find((c) => c.id === id))
-    .filter((c): c is WhiteCard => !!c);
+  const selectedCards = getSelectedWhiteCards();
+  const isTopDown = state.phase !== 'picking';
+  const cameraMode = isTopDown ? 'topdown' : 'pov';
+  const { whiteLeft, blackLeft } = countRemainingCards(state);
 
   const nonCzar = state.players.filter((p) => p.id !== state.czarId && !p.isLateJoiner);
   const submittedCount = nonCzar.filter((p) => p.hasSubmitted).length;
   const allRevealed = state.submissions.length > 0 && state.submissions.every((s) => s.revealed);
+  const showHand = state.phase === 'picking' && !isCzar && !me?.isLateJoiner;
 
   let statusHeadline = '';
   if (state.phase === 'picking') {
@@ -552,15 +811,15 @@ function renderGameTable(state: RoomState): string {
     } else if (isCzar) {
       statusHeadline = `You’re the Card Czar (${submittedCount}/${nonCzar.length} in)`;
     } else if (me?.hasSubmitted) {
-      statusHeadline = `Locked in! Waiting for others (${submittedCount}/${nonCzar.length})`;
+      statusHeadline = `Card down! Waiting for others (${submittedCount}/${nonCzar.length})`;
     } else {
-      statusHeadline = pickCount === 1 ? 'Pick 1 white card' : `Pick ${pickCount} cards in order`;
+      statusHeadline = pickCount === 1 ? 'Pick 1 card from your hand' : `Pick ${pickCount} cards in order`;
     }
   } else if (state.phase === 'judging') {
     statusHeadline = isCzar
       ? allRevealed
         ? 'Tap your favorite to crown the winner!'
-        : 'Tap each card stack to flip & reveal it'
+        : 'Tap each card to flip & reveal it'
       : `${czar?.name ?? 'Card Czar'} is judging…`;
   } else if (state.phase === 'round_end') {
     statusHeadline = `${state.winnerPlayerName ?? 'Winner'} won Round ${state.roundNumber}!`;
@@ -570,134 +829,178 @@ function renderGameTable(state: RoomState): string {
   }
 
   return `
-    <main class="table-wrap">
-      <section class="prompt-section">
-        ${
-          black
-            ? `
-          <div class="cah-card black-card">
-            <div>${formatBlackCardHtml(black, state.phase === 'picking' && !isCzar ? selectedCards : [])}</div>
-            <div class="black-footer">
-              <span>${escapeHtml(black.packName || `${czar?.name ?? 'Czar'} is judging`)}</span>
-              <span class="pick-badge">PICK ${pickCount}</span>
-            </div>
-          </div>
-        `
-            : ''
-        }
-
-        <div class="status-box">
-          <h2 class="status-title">${escapeHtml(statusHeadline)}</h2>
-          <div class="progress-chips">
-            ${state.players
-              .map((p) => {
-                const classes = ['chip'];
-                if (p.id === state.czarId) classes.push('czar');
-                else if (p.hasSubmitted && state.phase === 'picking') classes.push('done');
-                if (!p.online) classes.push('away');
-                const label =
-                  p.id === state.czarId
-                    ? `👑 ${p.name}`
-                    : p.hasSubmitted && state.phase === 'picking'
-                      ? `✓ ${p.name}`
-                      : p.name;
-                return `<span class="${classes.join(' ')}">${escapeHtml(label)} · ${p.score}</span>`;
-              })
-              .join('')}
-          </div>
+    <div class="scene-viewport">
+      <div class="camera-rig" data-camera="${cameraMode}">
+        <div class="opponents-arc">
           ${
-            state.phase === 'round_end' && (isHost || isCzar)
-              ? `<button class="btn btn-primary" data-action="next-round">Start Next Round</button>`
-              : ''
-          }
-          ${
-            state.phase === 'game_over'
-              ? isHost
-                ? `<button class="btn btn-primary" data-action="restart-game">Play Again</button>`
-                : `<p class="hint">Waiting for host to start a new game…</p>`
-              : ''
-          }
-          ${
-            pendingNotice && state.phase !== 'lobby'
-              ? `<p class="hint">${escapeHtml(pendingNotice)}</p>`
-              : ''
+            opponents.length > 0
+              ? opponents
+                  .map((p) => {
+                    const isPCzar = p.id === state.czarId;
+                    const isWinner =
+                      (state.phase === 'round_end' || state.phase === 'game_over') &&
+                      p.id === state.winnerPlayerId;
+                    return `
+                      <div class="opponent-seat" data-seat-id="${escapeHtml(p.id)}">
+                        <div class="seat-avatar-wrap">
+                          ${renderAvatarSvg(p.avatarId, {
+                            size: 62,
+                            isCzar: isPCzar,
+                            isAway: !p.online,
+                            isWinner,
+                            isThrowing: throwingPlayerIds.has(p.id),
+                          })}
+                          ${
+                            isPCzar
+                              ? `<span class="seat-status-pill czar" title="Card Czar">👑</span>`
+                              : state.phase === 'picking' && p.hasSubmitted
+                                ? `<span class="seat-status-pill" title="Submitted">✓</span>`
+                                : ''
+                          }
+                        </div>
+                        <div class="seat-plate ${!p.online ? 'away' : ''}">
+                          <span>${escapeHtml(p.name)}</span>
+                          <span class="seat-score">${p.score}</span>
+                        </div>
+                      </div>
+                    `;
+                  })
+                  .join('')
+              : `<div class="hint">Waiting for players to sit down…</div>`
           }
         </div>
-      </section>
 
-      ${
-        state.phase === 'picking' && !isCzar && !me?.isLateJoiner
-          ? `
-        <section>
-          <div class="hand-grid">
-            ${myHand
-              .map((card) => {
-                const orderIdx = selectedCardIds.indexOf(card.id);
-                const isSelected = orderIdx >= 0;
-                const isNewCard = !seenHandCardIds.has(card.id);
-                return `
-                  <button
-                    class="cah-card white-card ${isSelected ? 'selected' : ''} ${me?.hasSubmitted ? 'locked' : ''} ${isNewCard ? 'deal-in' : ''}"
-                    data-action="toggle-card"
-                    data-card-id="${escapeHtml(card.id)}"
-                    ${me?.hasSubmitted ? 'disabled' : ''}
-                  >
-                    <span>${escapeHtml(card.text)}</span>
-                    <span class="card-brand">${escapeHtml(card.packName || 'Cards Against Humanity')}</span>
-                    ${isSelected ? `<span class="order-badge">${orderIdx + 1}</span>` : ''}
-                  </button>
-                `;
-              })
-              .join('')}
-          </div>
-        </section>
-      `
-          : ''
-      }
-
-      ${
-        state.phase === 'judging' || state.phase === 'round_end' || state.phase === 'game_over'
-          ? `
-        <section class="submission-grid">
-          ${state.submissions
-            .map((sub, i) => {
-              const isWinner = state.winnerSubmissionId === sub.submissionId;
-              if (!sub.revealed && state.phase === 'judging') {
-                return `
-                  <div class="submission-slot">
-                    <button class="cah-card card-back" data-action="reveal-sub" data-sub-id="${escapeHtml(sub.submissionId)}" ${isCzar ? '' : 'disabled'}>
-                      <strong>Submission #${i + 1}</strong>
-                      <small>${isCzar ? 'Tap to flip' : 'Hidden until Czar flips'}</small>
-                    </button>
+        <div class="table-stage">
+          <div class="table-surface">
+            <div class="table-top-row">
+              <div class="table-prompt-area">
+                ${
+                  black
+                    ? `
+                  <div class="cah-card black-card">
+                    <div id="active-black-text">${formatBlackCardHtml(black, state.phase === 'picking' && !isCzar ? selectedCards : [])}</div>
+                    <div class="black-footer">
+                      <span>${escapeHtml(black.packName || `${czar?.name ?? 'Czar'} is judging`)}</span>
+                      <span class="pick-badge">PICK ${pickCount}</span>
+                    </div>
                   </div>
-                `;
-              }
-              return `
-                <div class="submission-slot ${isWinner ? 'winner' : ''} ${justRevealedIds.has(sub.submissionId) ? 'flipped' : ''}">
-                  <div class="submission-cards">
-                    ${sub.cards.map((c) => `<div class="submission-card">${escapeHtml(c.text)}</div>`).join('')}
-                  </div>
-                  <div class="submission-owner">
-                    <span>${
-                      state.phase === 'judging'
-                        ? `Entry #${i + 1}`
-                        : `${isWinner ? '🏆 ' : ''}${escapeHtml(sub.playerName ?? 'Player')}`
-                    }</span>
-                    ${
-                      state.phase === 'judging' && isCzar
-                        ? `<button class="btn btn-primary btn-sm" data-action="pick-winner" data-sub-id="${escapeHtml(sub.submissionId)}">Pick Winner</button>`
-                        : ''
-                    }
-                  </div>
+                `
+                    : ''
+                }
+                <div class="table-status-banner">
+                  <span>${escapeHtml(statusHeadline)}</span>
+                  ${
+                    state.phase === 'round_end' && (isHost || isCzar)
+                      ? `<button class="btn btn-primary btn-sm" data-action="next-round">Next Round</button>`
+                      : ''
+                  }
+                  ${
+                    state.phase === 'game_over' && isHost
+                      ? `<button class="btn btn-primary btn-sm" data-action="restart-game">Play Again</button>`
+                      : ''
+                  }
                 </div>
-              `;
-            })
-            .join('')}
-        </section>
-      `
-          : ''
-      }
-    </main>
+              </div>
+
+              <div class="spare-decks" title="Spare draw decks — extra cards are dealt automatically after each round">
+                <div class="deck-stack-wrap">
+                  <div class="deck-stack black-deck">
+                    <span class="deck-count">${blackLeft}</span>
+                    <span>Black</span>
+                  </div>
+                  <span class="deck-label">Prompts</span>
+                </div>
+                <div class="deck-stack-wrap">
+                  <div class="deck-stack white-deck">
+                    <span class="deck-count">${whiteLeft}</span>
+                    <span>Spare</span>
+                  </div>
+                  <span class="deck-label">Draw Pile</span>
+                </div>
+              </div>
+            </div>
+
+            ${
+              state.phase === 'picking'
+                ? `
+              <div class="center-pile-zone">
+                ${
+                  state.submissions.length > 0
+                    ? `<div class="played-pile" title="${state.submissions.length} card stack(s) played">
+                        ${state.submissions
+                          .map(
+                            (_, idx) =>
+                              `<div class="pile-card" style="transform: translate(${idx * 3 - 4}px, ${-idx * 2}px) rotate(${(idx % 2 === 0 ? 1 : -1) * (idx * 3 + 2)}deg);">CAH</div>`,
+                          )
+                          .join('')}
+                      </div>`
+                    : `<div class="pile-placeholder">Played cards land here</div>`
+                }
+                ${pendingNotice ? `<span class="hint">${escapeHtml(pendingNotice)}</span>` : ''}
+              </div>
+            `
+                : `
+              <div class="submission-grid-3d">
+                ${state.submissions
+                  .map((sub, i) => {
+                    const isWinner = state.winnerSubmissionId === sub.submissionId;
+                    const revealOwners =
+                      state.phase === 'round_end' || state.phase === 'game_over';
+                    const ownerPlayer = revealOwners
+                      ? state.players.find((p) => p.id === sub.playerId)
+                      : undefined;
+                    return `
+                      <div class="flip-card-wrap ${isWinner ? 'winner' : ''}">
+                        <div class="flip-card-inner ${sub.revealed ? 'is-revealed' : ''}">
+                          <button
+                            class="flip-face flip-back"
+                            data-action="reveal-sub"
+                            data-sub-id="${escapeHtml(sub.submissionId)}"
+                            ${isCzar && !sub.revealed ? '' : 'disabled'}
+                            type="button"
+                          >
+                            <strong>Card #${i + 1}</strong>
+                            <small>${isCzar ? 'Tap to flip' : 'Hidden until Czar flips'}</small>
+                          </button>
+
+                          <div class="flip-face flip-front">
+                            <div class="submission-cards">
+                              ${sub.cards.map((c) => `<div class="submission-card">${escapeHtml(c.text)}</div>`).join('')}
+                            </div>
+                            <div class="flip-owner-row">
+                              ${
+                                revealOwners
+                                  ? `<span class="owner-badge">
+                                      ${ownerPlayer ? `<span class="mini-avatar">${renderAvatarSvg(ownerPlayer.avatarId, { size: 24, isWinner })}</span>` : ''}
+                                      <span>${isWinner ? '🏆 ' : ''}${escapeHtml(sub.playerName ?? 'Player')}</span>
+                                    </span>`
+                                  : `<span>Card #${i + 1}</span>`
+                              }
+                              ${
+                                state.phase === 'judging' && isCzar
+                                  ? `<button class="btn btn-primary btn-sm" data-action="pick-winner" data-sub-id="${escapeHtml(sub.submissionId)}">Pick</button>`
+                                  : ''
+                              }
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    `;
+                  })
+                  .join('')}
+              </div>
+            `
+            }
+          </div>
+        </div>
+      </div>
+
+      <div class="pov-hand-dock ${showHand ? '' : 'is-hidden'}">
+        <div class="hand-carousel-shell" id="hand-carousel-shell">
+          ${showHand ? renderHandCarouselInner(state) : ''}
+        </div>
+      </div>
+    </div>
 
     <div class="bottom-bar">
       <div class="bottom-bar-inner">
@@ -707,7 +1010,7 @@ function renderGameTable(state: RoomState): string {
           ).join('')}
         </div>
         ${
-          state.phase === 'picking' && !isCzar && !me?.hasSubmitted && !me?.isLateJoiner
+          showHand && !me?.hasSubmitted
             ? `<button class="btn btn-primary" data-action="submit-cards" ${selectedCardIds.length === pickCount ? '' : 'disabled'}>
                 Play (${selectedCardIds.length}/${pickCount})
               </button>`
@@ -720,7 +1023,6 @@ function renderGameTable(state: RoomState): string {
 
 function renderDrawer(state: RoomState): string {
   if (activeDrawer === 'none') return '';
-
   const drawerClass = drawerJustOpened ? 'drawer slide-in' : 'drawer';
 
   if (activeDrawer === 'scores') {
@@ -739,6 +1041,7 @@ function renderDrawer(state: RoomState): string {
               <div class="player-row">
                 <div class="player-meta">
                   <strong>#${idx + 1}</strong>
+                  <span class="mini-avatar">${renderAvatarSvg(p.avatarId, { size: 28, isAway: !p.online })}</span>
                   <span class="player-name">${escapeHtml(p.name)}</span>
                   ${p.id === state.czarId ? '<span class="tag tag-czar">Czar</span>' : ''}
                   ${!p.online ? '<span class="tag tag-away">Away</span>' : ''}
@@ -846,9 +1149,7 @@ function render(): void {
     </div>
   `;
 
-  // Consume one-shot animation flags after painting.
   drawerJustOpened = false;
-  justRevealedIds.clear();
   for (const card of myHand) {
     seenHandCardIds.add(card.id);
   }
@@ -869,6 +1170,33 @@ function render(): void {
   }
 }
 
+// ---------- Mobile Touch Swipe for Hand Carousel ----------
+appEl.addEventListener(
+  'touchstart',
+  (ev) => {
+    const stage = (ev.target as HTMLElement).closest('#hand-carousel-stage');
+    if (!stage || ev.touches.length !== 1) return;
+    swipeStartX = ev.touches[0].clientX;
+    swipeStartY = ev.touches[0].clientY;
+  },
+  { passive: true },
+);
+
+appEl.addEventListener(
+  'touchend',
+  (ev) => {
+    if (swipeStartX === null || swipeStartY === null || ev.changedTouches.length !== 1) return;
+    const dx = ev.changedTouches[0].clientX - swipeStartX;
+    const dy = ev.changedTouches[0].clientY - swipeStartY;
+    swipeStartX = null;
+    swipeStartY = null;
+    if (Math.abs(dx) > 32 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+      stepHandFocus(dx < 0 ? 1 : -1);
+    }
+  },
+  { passive: true },
+);
+
 // ---------- Event Delegation ----------
 appEl.addEventListener('click', async (ev) => {
   const target = (ev.target as HTMLElement).closest('[data-action]') as HTMLElement | null;
@@ -876,6 +1204,16 @@ appEl.addEventListener('click', async (ev) => {
   const action = target.dataset.action;
 
   switch (action) {
+    case 'pick-avatar': {
+      const id = target.dataset.avatarId;
+      if (!id) return;
+      playerAvatarId = id;
+      saveAvatarId(id);
+      client.setAvatarId(id);
+      sfx.playCardSelect();
+      render();
+      break;
+    }
     case 'toggle-advanced': {
       showAdvanced = !showAdvanced;
       render();
@@ -886,6 +1224,7 @@ appEl.addEventListener('click', async (ev) => {
       if (!name) return;
       const code = generateRoomCode();
       client.setCustomBrokerUrl(customBrokerUrl);
+      client.setAvatarId(playerAvatarId);
       client.createRoom(code, transportMode);
       break;
     }
@@ -901,12 +1240,14 @@ appEl.addEventListener('click', async (ev) => {
       }
       joinCodeInput = code;
       client.setCustomBrokerUrl(customBrokerUrl);
+      client.setAvatarId(playerAvatarId);
       client.joinRoom(code, transportMode);
       break;
     }
     case 'resume-room': {
       const name = ensurePlayerName() ?? 'Player';
       client.setPlayerName(name);
+      client.setAvatarId(playerAvatarId);
       const code = target.dataset.code;
       if (code) client.joinRoom(code, transportMode);
       break;
@@ -933,14 +1274,32 @@ appEl.addEventListener('click', async (ev) => {
       client.startGame();
       break;
     }
-    case 'toggle-card': {
+    case 'hand-prev': {
+      stepHandFocus(-1);
+      break;
+    }
+    case 'hand-next': {
+      stepHandFocus(1);
+      break;
+    }
+    case 'hand-card-tap': {
       if (!roomState?.currentBlackCard) return;
+      const idx = Number(target.dataset.cardIndex);
       const id = target.dataset.cardId;
-      if (!id) return;
+      if (!id || Number.isNaN(idx)) return;
+
+      // Tapping a side card focuses it; tapping the centered card selects/deselects it.
+      if (idx !== handFocusIndex) {
+        handFocusIndex = idx;
+        sfx.playCardSelect();
+        updateHandCarouselAndPreview();
+        break;
+      }
+
       const pick = roomState.currentBlackCard.pick;
-      const idx = selectedCardIds.indexOf(id);
-      if (idx >= 0) {
-        selectedCardIds.splice(idx, 1);
+      const existing = selectedCardIds.indexOf(id);
+      if (existing >= 0) {
+        selectedCardIds.splice(existing, 1);
       } else if (selectedCardIds.length < pick) {
         selectedCardIds.push(id);
       } else if (pick === 1) {
@@ -949,15 +1308,14 @@ appEl.addEventListener('click', async (ev) => {
         showToast(`You already picked ${pick} cards. Tap one to deselect.`);
       }
       sfx.playCardSelect();
-      render();
+      updateHandCarouselAndPreview();
       break;
     }
     case 'submit-cards': {
-      const cards = selectedCardIds
-        .map((id) => myHand.find((c) => c.id === id))
-        .filter((c): c is WhiteCard => !!c);
+      const cards = getSelectedWhiteCards();
       if (cards.length === 0) return;
       sfx.playCardSubmit();
+      animateSelfPlayToPile();
       selectedCardIds = [];
       client.submitCards(cards);
       break;
@@ -1044,7 +1402,8 @@ appEl.addEventListener('click', async (ev) => {
       unreadChat = 0;
       pendingNotice = null;
       seenHandCardIds.clear();
-      justRevealedIds.clear();
+      prevSubmittedPlayerIds.clear();
+      throwingPlayerIds.clear();
       client.leaveRoom(true);
       render();
       break;
@@ -1167,5 +1526,4 @@ appEl.addEventListener('submit', (ev) => {
 // Initial render
 render();
 
-// Keep ESLint/TS happy if lastPhase is used only for debugging transitions.
 void lastPhase;

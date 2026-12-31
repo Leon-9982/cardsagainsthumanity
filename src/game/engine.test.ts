@@ -109,6 +109,14 @@ describe('game engine', () => {
     expect(state.players.find((p) => p.id === 'p3')?.isLateJoiner).toBe(false);
   });
 
+  it('stores avatarId for host and joining players', () => {
+    let state = createInitialRoomState('AVTR', 'p1', 'Alice', [testPack], 100, 'goth');
+    expect(state.players[0].avatarId).toBe('goth');
+
+    state = addOrReconnectPlayer(state, 'p2', 'Bob', 101, 'punk').state;
+    expect(state.players[1].avatarId).toBe('punk');
+  });
+
   it('does not bump state version on redundant online heartbeats', () => {
     const state = createInitialRoomState('HEART', 'p1', 'Alice', [testPack], 100);
     const afterOnline = setPlayerOnline(state, 'p1', true, 200);
