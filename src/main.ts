@@ -949,38 +949,51 @@ function renderDraftScreen(state: RoomState): string {
       ${
         pool.length === 0
           ? `<div class="status-box"><p class="hint">Shuffling the spare pile…</p></div>`
-          : `<div class="hand-grid">
+          : `<div class="draft-spare-grid">
               ${pool
                 .map((card, i) => {
                   const idx = draftSelectedIds.indexOf(card.id);
                   const isDrawn = idx >= 0;
                   const doneDrawing = draftSelectedIds.length >= target;
                   if (isDrawn) {
-                    const flippedClass = justFlippedDraftIds.has(card.id) ? 'just-flipped' : '';
-                    return `
-                      <div class="cah-card white-card selected locked ${flippedClass}">
-                        <span>${escapeHtml(card.text)}</span>
-                        <span class="card-brand">${escapeHtml(card.packName || 'Cards Against Humanity')}</span>
-                        <span class="order-badge">${idx + 1}</span>
-                      </div>
-                    `;
+                    return `<div class="draft-tile draft-tile-drawn" aria-label="Drawn card ${idx + 1}">✓ ${idx + 1}</div>`;
                   }
                   return `
                     <button
-                      class="cah-card draft-card-back"
+                      class="draft-tile draft-tile-back"
                       data-action="toggle-draft-card"
                       data-card-id="${escapeHtml(card.id)}"
                       ${doneDrawing ? 'disabled' : ''}
                       type="button"
                     >
-                      <span class="draft-back-num">#${i + 1}</span>
-                      <strong>${doneDrawing ? 'Spare' : 'Tap to Draw'}</strong>
-                      <span class="draft-back-brand">Cards Against Humanity</span>
+                      <span>#${i + 1}</span>
                     </button>
                   `;
                 })
                 .join('')}
-            </div>`
+            </div>
+            ${
+              draftSelectedIds.length > 0
+                ? `<div class="draft-drawn-strip">
+                    ${[...draftSelectedIds]
+                      .reverse()
+                      .map((id) => {
+                        const card = pool.find((c) => c.id === id);
+                        if (!card) return '';
+                        const orderNum = draftSelectedIds.indexOf(id) + 1;
+                        const flippedClass = justFlippedDraftIds.has(card.id) ? 'just-flipped' : '';
+                        return `
+                          <div class="cah-card white-card selected locked ${flippedClass}">
+                            <span>${escapeHtml(card.text)}</span>
+                            <span class="card-brand">${escapeHtml(card.packName || 'Cards Against Humanity')}</span>
+                            <span class="order-badge">${orderNum}</span>
+                          </div>
+                        `;
+                      })
+                      .join('')}
+                  </div>`
+                : `<p class="hint" style="text-align:center;margin:4px 0">Tap any face-down tile above to draw your cards.</p>`
+            }`
       }
     </main>
 
@@ -1002,6 +1015,11 @@ function render(): void {
     appEl.innerHTML = `<div class="app-shell">${renderHome()}</div>`;
     return;
   }
+
+  // Preserve horizontal carousel scroll positions across re-renders.
+  const prevHandScroll = document.querySelector('.hand-grid')?.scrollLeft ?? 0;
+  const prevSubScroll = document.querySelector('.submission-grid')?.scrollLeft ?? 0;
+  const prevDraftScroll = document.querySelector('.draft-drawn-strip')?.scrollLeft ?? 0;
 
   // Preserve chat draft text & focus across background re-renders.
   const prevChatInput = document.getElementById('chat-input') as HTMLInputElement | null;
@@ -1035,6 +1053,16 @@ function render(): void {
       ${renderDrawer(roomState)}
     </div>
   `;
+
+  // Restore horizontal carousel scroll positions (draft strip resets to 0 on new flip so newest card is visible).
+  const nextHandEl = document.querySelector('.hand-grid');
+  if (nextHandEl && prevHandScroll > 0) nextHandEl.scrollLeft = prevHandScroll;
+  const nextSubEl = document.querySelector('.submission-grid');
+  if (nextSubEl && prevSubScroll > 0) nextSubEl.scrollLeft = prevSubScroll;
+  const nextDraftEl = document.querySelector('.draft-drawn-strip');
+  if (nextDraftEl && justFlippedDraftIds.size === 0 && prevDraftScroll > 0) {
+    nextDraftEl.scrollLeft = prevDraftScroll;
+  }
 
   // Consume one-shot animation flags after painting.
   drawerJustOpened = false;
