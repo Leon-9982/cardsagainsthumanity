@@ -864,48 +864,247 @@ textarea {
   border-radius: 999px;
 }
 
-/* ---------- Drawers & Menus ---------- */
+/* ---------- iOS-Consistent Ergonomic Polish & Sheets ---------- */
+:root {
+  --bg: #0e0e10;
+  --surface: #1c1c1e;
+  --surface-2: #2c2c2e;
+  --border: rgba(255, 255, 255, 0.11);
+  --ios-blue: #0a84ff;
+  --ios-spring: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.topbar {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 8px;
+  min-height: 52px;
+  padding: max(8px, env(safe-area-inset-top)) 10px 8px;
+  background: rgba(22, 22, 24, 0.86);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  border-bottom: 0.5px solid rgba(255, 255, 255, 0.14);
+}
+
+.topbar-left {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  min-width: 0;
+}
+
+.topbar-center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.topbar-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  min-width: 0;
+}
+
+.ios-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  min-height: 40px;
+  padding: 0 6px 0 2px;
+  background: transparent;
+  border: none;
+  color: var(--ios-blue);
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+  border-radius: 10px;
+  transition: opacity 0.12s ease, transform 0.1s ease;
+}
+
+.ios-back-btn:active {
+  opacity: 0.55;
+  transform: scale(0.96);
+}
+
+.room-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  border-radius: 999px;
+  padding: 4px 11px;
+  font-size: 13px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 0.5px solid rgba(255, 255, 255, 0.14);
+}
+
+.btn-icon {
+  min-width: 38px;
+  height: 38px;
+  padding: 0;
+  border-radius: 999px;
+  background: transparent;
+  border: none;
+  color: #f5f5f7;
+  transition: background 0.15s ease, transform 0.1s ease;
+}
+
+.btn-icon:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.btn-icon:active {
+  background: rgba(255, 255, 255, 0.16);
+  transform: scale(0.93);
+}
+
+.btn {
+  min-height: 44px;
+  border-radius: 12px;
+  transition: transform 0.14s var(--ios-spring), background 0.15s ease, opacity 0.15s ease;
+}
+
+.btn-sm {
+  min-height: 34px;
+  border-radius: 10px;
+}
+
+.bottom-bar {
+  background: rgba(22, 22, 24, 0.88);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  border-top: 0.5px solid rgba(255, 255, 255, 0.14);
+}
+
+.white-card {
+  border-radius: 15px;
+  transition:
+    transform 0.2s var(--ios-spring),
+    border-color 0.16s ease,
+    box-shadow 0.2s var(--ios-spring);
+}
+
+.white-card.selected {
+  transform: translateY(-4px) scale(1.015);
+}
+
+.phase-view {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.phase-view.phase-enter {
+  animation: phaseEnter 0.24s var(--ios-spring) both;
+}
+
+/* ---------- iOS Bottom Sheet (Mobile) & Side Sheet (Desktop) ---------- */
 .drawer-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.6);
+  background: rgba(0, 0, 0, 0.58);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
   z-index: 45;
   display: flex;
-  justify-content: flex-end;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.drawer-backdrop.fade-in {
+  animation: backdropFadeIn 0.2s ease both;
+}
+
+.sheet-grabber {
+  width: 38px;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.28);
+  margin: 8px auto 2px;
+  flex-shrink: 0;
 }
 
 .drawer {
-  width: min(360px, 92vw);
-  height: 100%;
-  background: var(--surface);
-  border-left: 1px solid var(--border);
+  width: 100%;
+  max-height: 82dvh;
+  background: #1c1c1e;
+  border-top: 0.5px solid rgba(255, 255, 255, 0.16);
+  border-radius: 20px 20px 0 0;
   display: flex;
   flex-direction: column;
-  padding-top: env(safe-area-inset-top);
-  padding-bottom: env(safe-area-inset-bottom);
+  padding-bottom: max(8px, env(safe-area-inset-bottom));
+  box-shadow: 0 -16px 48px rgba(0, 0, 0, 0.6);
 }
 
 .drawer.slide-in {
-  animation: slideInRight 0.2s ease;
+  animation: sheetSlideUp 0.28s var(--ios-spring) both;
+}
+
+@media (min-width: 720px) {
+  .drawer-backdrop {
+    align-items: stretch;
+    justify-content: flex-end;
+  }
+
+  .sheet-grabber {
+    display: none;
+  }
+
+  .drawer {
+    width: 380px;
+    height: 100%;
+    max-height: 100dvh;
+    border-radius: 0;
+    border-top: none;
+    border-left: 0.5px solid rgba(255, 255, 255, 0.16);
+    padding-top: env(safe-area-inset-top);
+    box-shadow: -16px 0 48px rgba(0, 0, 0, 0.55);
+  }
+
+  .drawer.slide-in {
+    animation: slideInRight 0.24s var(--ios-spring) both;
+  }
 }
 
 .drawer-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 14px 16px;
-  border-bottom: 1px solid var(--border);
+  padding: 10px 16px 12px;
+  border-bottom: 0.5px solid rgba(255, 255, 255, 0.12);
 }
 
 .drawer-header h3 {
   margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.ios-done-btn {
+  background: transparent;
+  border: none;
+  color: var(--ios-blue);
   font-size: 16px;
-  font-weight: 800;
+  font-weight: 700;
+  min-height: 36px;
+  padding: 0 4px 0 12px;
+  cursor: pointer;
+}
+
+.ios-done-btn:active {
+  opacity: 0.55;
 }
 
 .drawer-body {
   flex: 1;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   padding: 14px 16px;
   display: flex;
   flex-direction: column;
@@ -914,23 +1113,28 @@ textarea {
 
 .drawer-footer {
   padding: 10px 12px;
-  border-top: 1px solid var(--border);
+  border-top: 0.5px solid rgba(255, 255, 255, 0.12);
   display: flex;
   gap: 8px;
 }
 
 .chat-msg {
-  background: #141418;
-  border: 1px solid #26262e;
-  border-radius: 10px;
-  padding: 8px 10px;
-  font-size: 14px;
+  background: #2c2c2e;
+  border: 0.5px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+  padding: 9px 12px;
+  font-size: 15px;
   line-height: 1.35;
 }
 
 .chat-msg.self {
-  background: #232329;
-  border-color: #3f3f4a;
+  background: #0a84ff;
+  color: #fff;
+  border-color: transparent;
+}
+
+.chat-msg.self strong {
+  color: rgba(255, 255, 255, 0.8);
 }
 
 .chat-msg strong {
@@ -942,19 +1146,20 @@ textarea {
 
 .toast {
   position: fixed;
-  top: max(60px, env(safe-area-inset-top));
+  top: max(62px, env(safe-area-inset-top));
   left: 50%;
   transform: translateX(-50%);
   z-index: 70;
-  background: #fff;
+  background: rgba(255, 255, 255, 0.96);
   color: #000;
-  font-weight: 800;
-  font-size: 13px;
-  padding: 9px 14px;
+  font-weight: 700;
+  font-size: 13.5px;
+  padding: 10px 16px;
   border-radius: 999px;
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.52);
   max-width: calc(100vw - 32px);
   text-align: center;
+  animation: toastPop 0.2s var(--ios-spring) both;
 }
 
 /* ---------- Animations ---------- */
@@ -969,7 +1174,7 @@ textarea {
 }
 
 @keyframes flipIn {
-  from { transform: rotateY(75deg) scale(0.95); opacity: 0.6; }
+  from { transform: rotateY(70deg) scale(0.95); opacity: 0.6; }
   to { transform: rotateY(0deg) scale(1); opacity: 1; }
 }
 
@@ -980,6 +1185,33 @@ textarea {
 }
 
 @keyframes slideInRight {
-  from { transform: translateX(30px); opacity: 0.6; }
+  from { transform: translateX(36px); opacity: 0.7; }
   to { transform: translateX(0); opacity: 1; }
+}
+
+@keyframes sheetSlideUp {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
+
+@keyframes backdropFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes phaseEnter {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes toastPop {
+  from { opacity: 0; transform: translate(-50%, -8px) scale(0.96); }
+  to { opacity: 1; transform: translate(-50%, 0) scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }

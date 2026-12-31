@@ -62,7 +62,17 @@ let prevRevealedIds = new Set<string>();
 let justRevealedIds = new Set<string>();
 let seenHandCardIds = new Set<string>();
 let drawerJustOpened = false;
+let phaseJustChanged = false;
 let tickSecondPlayed = -1;
+
+const ICONS = {
+  chevronLeft: `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>`,
+  trophy: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9H4a2 2 0 0 1-2-2V5h4"/><path d="M18 9h2a2 2 0 0 0 2-2V5h-4"/><path d="M6 5h12v5a6 6 0 0 1-12 0V5z"/><path d="M12 16v4"/><path d="M8 20h8"/></svg>`,
+  chat: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z"/></svg>`,
+  soundOn: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>`,
+  soundOff: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4V5z"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>`,
+  sliders: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>`,
+};
 
 function getAllPacks(): CardPack[] {
   return [...DEFAULT_PACKS, ...customPacks];
@@ -166,6 +176,9 @@ const client = new RoomClient(playerId, playerName || 'Player', getAllPacks, {
       }
     }
 
+    if (lastPhase !== null && next.phase !== lastPhase) {
+      phaseJustChanged = true;
+    }
     lastPhase = next.phase;
 
     // Update invite QR code when room code changes.
@@ -267,9 +280,24 @@ function updateChatBadge(): void {
 window.addEventListener('pointerdown', () => sfx.unlock(), { once: true });
 window.addEventListener('touchstart', () => sfx.unlock(), { once: true });
 
+// Close open sheet with Escape on desktop.
+window.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape' && activeDrawer !== 'none') {
+    drawerJustOpened = false;
+    activeDrawer = 'none';
+    render();
+  }
+});
+
 // Round countdown timer updater (no full re-render per second).
 window.setInterval(() => {
-  if (!roomState || roomState.phase !== 'picking' || !roomState.roundEndsAt) return;
+  if (
+    !roomState ||
+    (roomState.phase !== 'picking' && roomState.phase !== 'drafting') ||
+    !roomState.roundEndsAt
+  ) {
+    return;
+  }
   const remaining = Math.max(0, Math.ceil((roomState.roundEndsAt - Date.now()) / 1000));
   const pill = document.querySelector('.timer-pill');
   if (pill) {
@@ -379,16 +407,22 @@ function renderHome(): string {
 
 function renderHeader(state: RoomState): string {
   const remaining =
-    state.phase === 'picking' && state.roundEndsAt
+    (state.phase === 'picking' || state.phase === 'drafting') && state.roundEndsAt
       ? Math.max(0, Math.ceil((state.roundEndsAt - Date.now()) / 1000))
       : null;
   const isHost = state.hostId === playerId;
   return `
     <header class="topbar">
       <div class="topbar-left">
+        <button class="ios-back-btn" data-action="leave-room" aria-label="Leave room">
+          ${ICONS.chevronLeft}
+          <span>Leave</span>
+        </button>
+      </div>
+      <div class="topbar-center">
         <button class="room-pill" data-action="reconnect" title="Tap to reconnect">
           <span class="conn-dot ${connStatus}"></span>
-          &nbsp;${escapeHtml(state.roomCode)}
+          <span>${escapeHtml(state.roomCode)}</span>
         </button>
         ${state.roundNumber > 0 ? `<span class="round-pill">R${state.roundNumber}</span>` : ''}
         ${
@@ -398,14 +432,13 @@ function renderHeader(state: RoomState): string {
         }
       </div>
       <div class="topbar-right">
-        <button class="btn-icon" data-action="open-scores" title="Scoreboard">🏆</button>
-        <button class="btn-icon" data-action="open-chat" title="Chat">
-          💬
+        <button class="btn-icon" data-action="open-scores" title="Scoreboard" aria-label="Scoreboard">${ICONS.trophy}</button>
+        <button class="btn-icon" data-action="open-chat" title="Chat" aria-label="Chat">
+          ${ICONS.chat}
           ${unreadChat > 0 ? `<span class="badge-count">${unreadChat > 9 ? '9+' : unreadChat}</span>` : ''}
         </button>
-        <button class="btn-icon" data-action="toggle-mute" title="Toggle Sound">${sfx.isMuted() ? '🔇' : '🔊'}</button>
-        ${isHost ? `<button class="btn-icon" data-action="open-host" title="Host Controls">⚙️</button>` : ''}
-        <button class="btn-icon" data-action="leave-room" title="Leave Room">↩</button>
+        <button class="btn-icon" data-action="toggle-mute" title="Toggle Sound" aria-label="Toggle Sound">${sfx.isMuted() ? ICONS.soundOff : ICONS.soundOn}</button>
+        ${isHost ? `<button class="btn-icon" data-action="open-host" title="Host Controls" aria-label="Host Controls">${ICONS.sliders}</button>` : ''}
       </div>
     </header>
   `;
@@ -732,15 +765,17 @@ function renderDrawer(state: RoomState): string {
   if (activeDrawer === 'none') return '';
 
   const drawerClass = drawerJustOpened ? 'drawer slide-in' : 'drawer';
+  const backdropClass = drawerJustOpened ? 'drawer-backdrop fade-in' : 'drawer-backdrop';
 
   if (activeDrawer === 'scores') {
     const sorted = [...state.players].sort((a, b) => b.score - a.score);
     return `
-      <div class="drawer-backdrop" data-action="close-drawer">
-        <aside class="${drawerClass}" onclick="event.stopPropagation()">
+      <div class="${backdropClass}" data-action="close-drawer">
+        <aside class="${drawerClass}" role="dialog" aria-modal="true" aria-label="Scoreboard">
+          <div class="sheet-grabber"></div>
           <div class="drawer-header">
-            <h3>Scoreboard (First to ${state.settings.targetScore})</h3>
-            <button class="btn btn-ghost btn-sm" data-action="close-drawer">✕</button>
+            <h3>Scoreboard · First to ${state.settings.targetScore}</h3>
+            <button class="ios-done-btn" data-action="close-drawer" type="button">Done</button>
           </div>
           <div class="drawer-body">
             ${sorted
@@ -766,11 +801,12 @@ function renderDrawer(state: RoomState): string {
 
   if (activeDrawer === 'chat') {
     return `
-      <div class="drawer-backdrop" data-action="close-drawer">
-        <aside class="${drawerClass}" onclick="event.stopPropagation()">
+      <div class="${backdropClass}" data-action="close-drawer">
+        <aside class="${drawerClass}" role="dialog" aria-modal="true" aria-label="Table Chat">
+          <div class="sheet-grabber"></div>
           <div class="drawer-header">
             <h3>Table Chat</h3>
-            <button class="btn btn-ghost btn-sm" data-action="close-drawer">✕</button>
+            <button class="ios-done-btn" data-action="close-drawer" type="button">Done</button>
           </div>
           <div class="drawer-body chat-scroll">
             ${
@@ -799,21 +835,22 @@ function renderDrawer(state: RoomState): string {
 
   if (activeDrawer === 'host') {
     return `
-      <div class="drawer-backdrop" data-action="close-drawer">
-        <aside class="${drawerClass}" onclick="event.stopPropagation()">
+      <div class="${backdropClass}" data-action="close-drawer">
+        <aside class="${drawerClass}" role="dialog" aria-modal="true" aria-label="Host Controls">
+          <div class="sheet-grabber"></div>
           <div class="drawer-header">
             <h3>Host Controls</h3>
-            <button class="btn btn-ghost btn-sm" data-action="close-drawer">✕</button>
+            <button class="ios-done-btn" data-action="close-drawer" type="button">Done</button>
           </div>
           <div class="drawer-body">
             <p class="hint">Use these if someone goes AFK or iOS suspends their phone.</p>
             ${
               state.phase !== 'lobby' && state.phase !== 'game_over'
-                ? `<button class="btn btn-primary" data-action="force-advance">Force Advance Round</button>`
+                ? `<button class="btn btn-primary" data-action="force-advance" type="button">Force Advance Round</button>`
                 : ''
             }
-            <button class="btn" data-action="copy-invite">Copy Invite Link</button>
-            <button class="btn btn-danger" data-action="restart-game">Reset to Lobby</button>
+            <button class="btn" data-action="copy-invite" type="button">Copy Invite Link</button>
+            <button class="btn btn-danger" data-action="restart-game" type="button">Reset to Lobby</button>
             <div class="panel-label" style="margin-top:12px">Kick Player</div>
             ${state.players
               .filter((p) => p.id !== playerId)
@@ -821,7 +858,7 @@ function renderDrawer(state: RoomState): string {
                 (p) => `
               <div class="player-row">
                 <span class="player-name">${escapeHtml(p.name)}</span>
-                <button class="btn btn-danger btn-sm" data-action="kick-player" data-target="${escapeHtml(p.id)}">Kick</button>
+                <button class="btn btn-danger btn-sm" data-action="kick-player" data-target="${escapeHtml(p.id)}" type="button">Kick</button>
               </div>
             `,
               )
@@ -967,22 +1004,27 @@ function render(): void {
       !me?.hasDrafted &&
       myDraftPool.length > 0);
 
+  const phaseWrapClass = phaseJustChanged ? 'phase-view phase-enter' : 'phase-view';
+
   appEl.innerHTML = `
     <div class="app-shell">
       ${renderHeader(roomState)}
-      ${
-        roomState.phase === 'lobby'
-          ? renderLobby(roomState)
-          : showDraft
-            ? renderDraftScreen(roomState)
-            : renderGameTable(roomState)
-      }
+      <div class="${phaseWrapClass}">
+        ${
+          roomState.phase === 'lobby'
+            ? renderLobby(roomState)
+            : showDraft
+              ? renderDraftScreen(roomState)
+              : renderGameTable(roomState)
+        }
+      </div>
       ${renderDrawer(roomState)}
     </div>
   `;
 
   // Consume one-shot animation flags after painting.
   drawerJustOpened = false;
+  phaseJustChanged = false;
   justRevealedIds.clear();
   for (const card of myHand) {
     seenHandCardIds.add(card.id);
@@ -1225,6 +1267,9 @@ appEl.addEventListener('click', async (ev) => {
       break;
     }
     case 'close-drawer': {
+      if (target.classList.contains('drawer-backdrop') && ev.target !== target) {
+        return;
+      }
       drawerJustOpened = false;
       activeDrawer = 'none';
       render();
