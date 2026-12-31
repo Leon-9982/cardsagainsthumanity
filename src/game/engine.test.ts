@@ -67,8 +67,10 @@ describe('game engine', () => {
     const targetSub = state.submissions[0].submissionId;
     state = revealSubmission(state, targetSub, 1007);
     expect(state.submissions[0].revealed).toBe(true);
+    expect(state.spotlightSubmissionId).toBe(targetSub);
 
     state = pickWinner(state, targetSub, owners, 1008);
+    expect(state.spotlightSubmissionId).toBe(targetSub);
     expect(state.phase).toBe('round_end');
     expect(state.winnerPlayerId).toBeDefined();
     expect(state.submissions.every((s) => !!s.playerName)).toBe(true);

@@ -262,6 +262,10 @@ export class RoomClient {
     this.dispatchAction({ type: 'reveal_submission', playerId: this.playerId, submissionId });
   }
 
+  spotlightSubmission(submissionId: string): void {
+    this.dispatchAction({ type: 'spotlight_submission', playerId: this.playerId, submissionId });
+  }
+
   pickWinner(submissionId: string): void {
     this.dispatchAction({ type: 'pick_winner', playerId: this.playerId, submissionId });
   }
@@ -743,7 +747,8 @@ export class RoomClient {
         return;
       }
 
-      case 'reveal_submission': {
+      case 'reveal_submission':
+      case 'spotlight_submission': {
         if (action.playerId !== next.czarId && action.playerId !== next.hostId) return;
         next = revealSubmission(next, action.submissionId);
         this.broadcastState(next);

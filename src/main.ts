@@ -61,6 +61,7 @@ let lastWinnerPlayedForRound = 0;
 let prevRevealedIds = new Set<string>();
 let justRevealedIds = new Set<string>();
 let justFlippedDraftIds = new Set<string>();
+let localSpotlightId: string | null = null;
 let seenHandCardIds = new Set<string>();
 let drawerJustOpened = false;
 let phaseJustChanged = false;
@@ -148,6 +149,7 @@ const client = new RoomClient(playerId, playerName || 'Player', getAllPacks, {
     if (next.roundNumber !== lastRoundNumber) {
       lastRoundNumber = next.roundNumber;
       selectedCardIds = [];
+      localSpotlightId = null;
       prevRevealedIds.clear();
       justRevealedIds.clear();
       tickSecondPlayed = -1;
@@ -334,17 +336,23 @@ function ensurePlayerName(): string | null {
 }
 
 function formatBlackCardHtml(card: BlackCard, selected: WhiteCard[]): string {
-  let idx = 0;
   const escaped = escapeHtml(card.text);
-  const replaced = escaped.replace(/_/g, () => {
-    const picked = selected[idx++];
-    if (picked) {
-      const clean = picked.text.replace(/\.$/, '');
-      return `<span class="blank-slot">${escapeHtml(clean)}</span>`;
-    }
-    return '<span class="blank-slot">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</span>';
-  });
-  return replaced;
+  if (escaped.includes('_')) {
+    let idx = 0;
+    return escaped.replace(/_/g, () => {
+      const picked = selected[idx++];
+      if (picked) {
+        const clean = picked.text.replace(/\.$/, '');
+        return `<span class="blank-slot">${escapeHtml(clean)}</span>`;
+      }
+      return '<span class="blank-slot">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</span>';
+    });
+  }
+  if (selected.length > 0) {
+    const joined = selected.map((c) => escapeHtml(c.text)).join(' / ');
+    return `${escaped}<div class="prompt-answer-line">${joined}</div>`;
+  }
+  return escaped;
 }
 
 function renderHome(): string {
@@ -672,6 +680,23 @@ function renderGameTable(state: RoomState): string {
     .map((id) => myHand.find((c) => c.id === id))
     .filter((c): c is WhiteCard => !!c);
 
+  const activeSpotlightSub =
+    state.phase === 'judging'
+      ? state.submissions.find((s) => s.submissionId === state.spotlightSubmissionId && s.revealed) ??
+        [...state.submissions].reverse().find((s) => s.revealed)
+      : state.phase === 'round_end' || state.phase === 'game_over'
+        ? state.submissions.find((s) => s.submissionId === localSpotlightId) ??
+          state.submissions.find((s) => s.submissionId === state.winnerSubmissionId) ??
+          state.submissions.find((s) => s.submissionId === state.spotlightSubmissionId)
+        : undefined;
+
+  const promptPreviewCards =
+    state.phase === 'picking'
+      ? !isCzar
+        ? selectedCards
+        : []
+      : activeSpotlightSub?.cards ?? [];
+
   const nonCzar = state.players.filter((p) => p.id !== state.czarId && !p.isLateJoiner);
   const submittedCount = nonCzar.filter((p) => p.hasSubmitted).length;
   const allRevealed = state.submissions.length > 0 && state.submissions.every((s) => s.revealed);
@@ -708,7 +733,7 @@ function renderGameTable(state: RoomState): string {
           black
             ? `
           <div class="cah-card black-card">
-            <div>${formatBlackCardHtml(black, state.phase === 'picking' && !isCzar ? selectedCards : [])}</div>
+            <div>${formatBlackCardHtml(black, promptPreviewCards)}</div>
             <div class="black-footer">
               <span>${escapeHtml(black.packName || `${czar?.name ?? 'Czar'} is judging`)}</span>
               <span class="pick-badge">PICK ${pickCount}</span>
@@ -804,8 +829,9 @@ function renderGameTable(state: RoomState): string {
                   </div>
                 `;
               }
+              const isSpotlight = activeSpotlightSub?.submissionId === sub.submissionId;
               return `
-                <div class="submission-slot ${isWinner ? 'winner' : ''} ${justRevealedIds.has(sub.submissionId) ? 'flipped' : ''}">
+                <div class="submission-slot ${isWinner ? 'winner' : ''} ${isSpotlight ? 'spotlight' : ''} ${justRevealedIds.has(sub.submissionId) ? 'flipped' : ''}" data-action="spotlight-sub" data-sub-id="${escapeHtml(sub.submissionId)}" style="cursor:pointer">
                   <div class="submission-cards">
                     ${sub.cards.map((c) => `<div class="submission-card">${escapeHtml(c.text)}</div>`).join('')}
                   </div>
@@ -1346,6 +1372,23 @@ appEl.addEventListener('click', async (ev) => {
     case 'reveal-sub': {
       const subId = target.dataset.subId;
       if (subId) client.revealSubmission(subId);
+      break;
+    }
+    case 'spotlight-sub': {
+      if (!roomState) return;
+      const subId = target.dataset.subId;
+      if (!subId) return;
+      if (roomState.phase === 'judging') {
+        if (roomState.czarId === playerId || roomState.hostId === playerId) {
+          client.spotlightSubmission(subId);
+        } else {
+          localSpotlightId = subId;
+          render();
+        }
+      } else if (roomState.phase === 'round_end' || roomState.phase === 'game_over') {
+        localSpotlightId = subId;
+        render();
+      }
       break;
     }
     case 'pick-winner': {

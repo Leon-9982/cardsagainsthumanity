@@ -87,6 +87,7 @@ export function createInitialRoomState(
     czarId: null,
     currentBlackCard: null,
     submissions: [],
+    spotlightSubmissionId: null,
     winnerSubmissionId: null,
     winnerPlayerId: null,
     winnerPlayerName: null,
@@ -283,6 +284,7 @@ export function startGame(
       usedBlackIds: [],
       usedWhiteIds: [],
       availablePacks: summarizePacks(packs),
+      spotlightSubmissionId: null,
       winnerSubmissionId: null,
       winnerPlayerId: null,
       winnerPlayerName: null,
@@ -362,6 +364,7 @@ export function startNextRound(
       czarId,
       currentBlackCard: card,
       submissions: [],
+      spotlightSubmissionId: null,
       winnerSubmissionId: null,
       winnerPlayerId: null,
       winnerPlayerName: null,
@@ -462,10 +465,14 @@ export function revealSubmission(
 ): RoomState {
   if (state.phase !== 'judging') return state;
   const idx = state.submissions.findIndex((s) => s.submissionId === submissionId);
-  if (idx < 0 || state.submissions[idx].revealed) return state;
+  if (idx < 0) return state;
+  if (state.submissions[idx].revealed) {
+    if (state.spotlightSubmissionId === submissionId) return state;
+    return bump({ ...state, spotlightSubmissionId: submissionId }, now);
+  }
   const updated = [...state.submissions];
   updated[idx] = { ...updated[idx], revealed: true };
-  return bump({ ...state, submissions: updated }, now);
+  return bump({ ...state, submissions: updated, spotlightSubmissionId: submissionId }, now);
 }
 
 export function pickWinner(
@@ -502,6 +509,7 @@ export function pickWinner(
       phase: reachedTarget ? 'game_over' : 'round_end',
       players: nextPlayers,
       submissions: revealedSubmissions,
+      spotlightSubmissionId: submissionId,
       winnerSubmissionId: submissionId,
       winnerPlayerId: winnerId,
       winnerPlayerName: winnerName,
@@ -632,6 +640,7 @@ export function restartGame(
       czarId: null,
       currentBlackCard: null,
       submissions: [],
+      spotlightSubmissionId: null,
       winnerSubmissionId: null,
       winnerPlayerId: null,
       winnerPlayerName: null,

@@ -64,6 +64,7 @@ export interface RoomState {
   czarId: string | null;
   currentBlackCard: BlackCard | null;
   submissions: Submission[];
+  spotlightSubmissionId: string | null;
   winnerSubmissionId: string | null;
   winnerPlayerId: string | null;
   winnerPlayerName: string | null;
@@ -84,6 +85,7 @@ export type ClientAction =
   | { type: 'submit_draft'; playerId: string; cards: WhiteCard[] }
   | { type: 'submit_cards'; playerId: string; cards: WhiteCard[] }
   | { type: 'reveal_submission'; playerId: string; submissionId: string }
+  | { type: 'spotlight_submission'; playerId: string; submissionId: string }
   | { type: 'pick_winner'; playerId: string; submissionId: string }
   | { type: 'next_round'; playerId: string }
   | { type: 'restart_game'; playerId: string }
