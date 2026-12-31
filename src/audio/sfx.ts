@@ -112,6 +112,11 @@ class SoundEffects {
     this.playTone(783.99, 783.99, 0.28, 'triangle', 0.09, 0.18);
   }
 
+  playCzarReady(): void {
+    this.playTone(440, 440, 0.14, 'triangle', 0.06, 0);
+    this.playTone(587.33, 587.33, 0.22, 'triangle', 0.07, 0.11);
+  }
+
   playReaction(): void {
     this.playTone(660, 880, 0.06, 'sine', 0.03);
   }

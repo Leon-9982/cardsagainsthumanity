@@ -180,6 +180,10 @@ const client = new RoomClient(playerId, playerName || 'Player', getAllPacks, {
       }
     }
 
+    if (prev?.phase === 'picking' && next.phase === 'judging' && next.czarId === playerId) {
+      sfx.playCzarReady();
+    }
+
     if (lastPhase !== null && next.phase !== lastPhase) {
       phaseJustChanged = true;
     }
@@ -743,7 +747,7 @@ function renderGameTable(state: RoomState): string {
             : ''
         }
 
-        <div class="status-box">
+        <div class="status-box ${state.phase === 'judging' && isCzar ? 'czar-turn' : ''}">
           <h2 class="status-title">${escapeHtml(statusHeadline)}</h2>
           <div class="progress-chips">
             ${state.players
@@ -822,7 +826,7 @@ function renderGameTable(state: RoomState): string {
               if (!sub.revealed && state.phase === 'judging') {
                 return `
                   <div class="submission-slot">
-                    <button class="cah-card card-back" data-action="reveal-sub" data-sub-id="${escapeHtml(sub.submissionId)}" ${isCzar ? '' : 'disabled'}>
+                    <button class="cah-card card-back ${isCzar ? 'czar-ready' : ''}" data-action="reveal-sub" data-sub-id="${escapeHtml(sub.submissionId)}" ${isCzar ? '' : 'disabled'}>
                       <strong>Submission #${i + 1}</strong>
                       <small>${isCzar ? 'Tap to flip' : 'Hidden until Czar flips'}</small>
                     </button>
