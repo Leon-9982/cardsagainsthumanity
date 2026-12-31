@@ -37,7 +37,12 @@ function inferPick(text: string, rawPick: unknown): 1 | 2 | 3 {
   return 1;
 }
 
-function parseBlackEntry(packId: string, entry: unknown, index: number): BlackCard | null {
+function parseBlackEntry(
+  packId: string,
+  packName: string,
+  entry: unknown,
+  index: number,
+): BlackCard | null {
   if (typeof entry === 'string') {
     const text = normalizeBlackText(entry);
     if (!text) return null;
@@ -45,6 +50,7 @@ function parseBlackEntry(packId: string, entry: unknown, index: number): BlackCa
       id: `${packId}-b-${index}`,
       text,
       pick: inferPick(text, undefined),
+      packName,
     };
   }
   if (entry && typeof entry === 'object') {
@@ -57,16 +63,22 @@ function parseBlackEntry(packId: string, entry: unknown, index: number): BlackCa
       id: `${packId}-b-${index}`,
       text,
       pick: inferPick(text, obj.pick ?? obj.numAnswers),
+      packName,
     };
   }
   return null;
 }
 
-function parseWhiteEntry(packId: string, entry: unknown, index: number): WhiteCard | null {
+function parseWhiteEntry(
+  packId: string,
+  packName: string,
+  entry: unknown,
+  index: number,
+): WhiteCard | null {
   if (typeof entry === 'string') {
     const text = decodeHtmlEntities(entry);
     if (!text) return null;
-    return { id: `${packId}-w-${index}`, text };
+    return { id: `${packId}-w-${index}`, text, packName };
   }
   if (entry && typeof entry === 'object') {
     const obj = entry as Record<string, unknown>;
@@ -74,7 +86,7 @@ function parseWhiteEntry(packId: string, entry: unknown, index: number): WhiteCa
     if (typeof rawText !== 'string') return null;
     const text = decodeHtmlEntities(rawText);
     if (!text) return null;
-    return { id: `${packId}-w-${index}`, text };
+    return { id: `${packId}-w-${index}`, text, packName };
   }
   return null;
 }
@@ -94,10 +106,10 @@ function parseSinglePack(raw: Record<string, unknown>, fallbackName: string, ind
       : [];
 
   const black = rawBlack
-    .map((item, i) => parseBlackEntry(id, item, i))
+    .map((item, i) => parseBlackEntry(id, nameRaw, item, i))
     .filter((item): item is BlackCard => item !== null);
   const white = rawWhite
-    .map((item, i) => parseWhiteEntry(id, item, i))
+    .map((item, i) => parseWhiteEntry(id, nameRaw, item, i))
     .filter((item): item is WhiteCard => item !== null);
 
   if (black.length === 0 && white.length === 0) return null;

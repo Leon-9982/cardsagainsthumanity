@@ -350,7 +350,7 @@ export function submitCards(
   const submissionId = `s-${state.roundNumber}-${state.submissions.length}-${Math.floor(rng() * 1e9).toString(36)}`;
   const newSubmission: Submission = {
     submissionId,
-    cards: cards.map((c) => ({ id: c.id, text: c.text })),
+    cards: cards.map((c) => ({ id: c.id, text: c.text, packName: c.packName })),
     revealed: false,
   };
   const nextOwnerMap = {

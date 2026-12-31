@@ -1,17 +1,26 @@
 import type { BlackCard, CardPack, WhiteCard } from './types';
+import { AFTER_DARK_PACKS } from './packs/afterDark';
+import { MODERN_CHAOS_PACKS } from './packs/modernChaos';
+import { UNHINGED_PACKS } from './packs/unhinged';
 
-function makeBlack(packId: string, entries: Array<[string, 1 | 2 | 3]>): BlackCard[] {
+function makeBlack(
+  packId: string,
+  packName: string,
+  entries: Array<[string, 1 | 2 | 3]>,
+): BlackCard[] {
   return entries.map(([text, pick], i) => ({
     id: `${packId}-b-${i}`,
     text,
     pick,
+    packName,
   }));
 }
 
-function makeWhite(packId: string, entries: string[]): WhiteCard[] {
+function makeWhite(packId: string, packName: string, entries: string[]): WhiteCard[] {
   return entries.map((text, i) => ({
     id: `${packId}-w-${i}`,
     text,
+    packName,
   }));
 }
 
@@ -424,14 +433,17 @@ export const DEFAULT_PACKS: CardPack[] = [
     id: 'base-18plus',
     name: 'Base Deck (18+ Unfiltered)',
     official: true,
-    black: makeBlack('base-18plus', baseBlack),
-    white: makeWhite('base-18plus', baseWhite),
+    black: makeBlack('base-18plus', 'Base Deck (18+ Unfiltered)', baseBlack),
+    white: makeWhite('base-18plus', 'Base Deck (18+ Unfiltered)', baseWhite),
   },
   {
     id: 'late-night-chaos',
     name: 'Late Night Chaos (18+)',
     official: true,
-    black: makeBlack('late-night-chaos', chaosBlack),
-    white: makeWhite('late-night-chaos', chaosWhite),
+    black: makeBlack('late-night-chaos', 'Late Night Chaos (18+)', chaosBlack),
+    white: makeWhite('late-night-chaos', 'Late Night Chaos (18+)', chaosWhite),
   },
+  ...AFTER_DARK_PACKS,
+  ...MODERN_CHAOS_PACKS,
+  ...UNHINGED_PACKS,
 ];

@@ -305,8 +305,8 @@ function renderHome(): string {
   return `
     <div class="home-wrap">
       <div class="brand-card">
-        <h1 class="brand-title">Cards<br/>Against<br/>Friends</h1>
-        <p class="brand-sub">18+ online party game · zero server · iOS &amp; Android ready</p>
+        <h1 class="brand-title">Cards<br/>Against<br/>Humanity</h1>
+        <p class="brand-sub">18+ Private Party Edition · iOS &amp; Android ready</p>
       </div>
 
       ${
@@ -480,17 +480,27 @@ function renderLobby(state: RoomState): string {
         </section>
 
         <section class="panel">
-          <div class="row" style="justify-content:space-between">
+          <div class="row" style="justify-content:space-between;flex-wrap:wrap">
             <span class="panel-label">Card Decks</span>
             ${
               isHost
-                ? `<label class="btn btn-sm" style="cursor:pointer">
-                    + Import JSON
-                    <input id="deck-import-input" type="file" accept=".json,application/json" style="display:none" />
-                  </label>`
+                ? `<div class="row" style="gap:6px">
+                    <button class="btn btn-sm" data-action="select-all-packs">All</button>
+                    <button class="btn btn-sm" data-action="select-base-pack">Base</button>
+                    <label class="btn btn-sm" style="cursor:pointer">
+                      + Import JSON
+                      <input id="deck-import-input" type="file" accept=".json,application/json" style="display:none" />
+                    </label>
+                  </div>`
                 : ''
             }
           </div>
+          ${(() => {
+            const activePacks = state.availablePacks.filter((p) => selectedSet.has(p.id));
+            const totalBlack = activePacks.reduce((sum, p) => sum + p.blackCount, 0);
+            const totalWhite = activePacks.reduce((sum, p) => sum + p.whiteCount, 0);
+            return `<p class="hint" style="margin:0">${totalBlack} black · ${totalWhite} white selected (${activePacks.length}/${state.availablePacks.length} decks)</p>`;
+          })()}
           <div class="pack-list">
             ${state.availablePacks
               .map(
@@ -568,7 +578,7 @@ function renderGameTable(state: RoomState): string {
           <div class="cah-card black-card">
             <div>${formatBlackCardHtml(black, state.phase === 'picking' && !isCzar ? selectedCards : [])}</div>
             <div class="black-footer">
-              <span>${escapeHtml(czar?.name ?? 'Czar')} is judging</span>
+              <span>${escapeHtml(black.packName || `${czar?.name ?? 'Czar'} is judging`)}</span>
               <span class="pick-badge">PICK ${pickCount}</span>
             </div>
           </div>
@@ -633,7 +643,7 @@ function renderGameTable(state: RoomState): string {
                     ${me?.hasSubmitted ? 'disabled' : ''}
                   >
                     <span>${escapeHtml(card.text)}</span>
-                    <span class="card-brand">Cards Against Friends</span>
+                    <span class="card-brand">${escapeHtml(card.packName || 'Cards Against Humanity')}</span>
                     ${isSelected ? `<span class="order-badge">${orderIdx + 1}</span>` : ''}
                   </button>
                 `;
@@ -1037,6 +1047,21 @@ appEl.addEventListener('click', async (ev) => {
       justRevealedIds.clear();
       client.leaveRoom(true);
       render();
+      break;
+    }
+    case 'select-all-packs': {
+      if (!roomState) return;
+      client.updateSettings({
+        selectedPackIds: roomState.availablePacks.map((p) => p.id),
+      });
+      break;
+    }
+    case 'select-base-pack': {
+      if (!roomState) return;
+      const baseId = roomState.availablePacks[0]?.id ?? DEFAULT_PACKS[0].id;
+      client.updateSettings({
+        selectedPackIds: [baseId],
+      });
       break;
     }
     case 'remove-pack': {
