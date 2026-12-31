@@ -1,0 +1,166 @@
+import { describe, expect, it } from 'vitest';
+import { parseCardPacksJson } from '../data/importer';
+import type { CardPack } from '../data/types';
+import {
+  addOrReconnectPlayer,
+  createInitialRoomState,
+  forceAdvanceRound,
+  handleTimerExpiry,
+  kickPlayer,
+  pickWinner,
+  promoteNewHost,
+  revealSubmission,
+  setPlayerOnline,
+  startGame,
+  startNextRound,
+  submitCards,
+  updateSettings,
+} from './engine';
+
+const testPack: CardPack = {
+  id: 'test-pack',
+  name: 'Test Pack',
+  black: [
+    { id: 'b1', text: 'Pick one: _.', pick: 1 },
+    { id: 'b2', text: 'Pick two: _ and _.', pick: 2 },
+  ],
+  white: [
+    { id: 'w1', text: 'One' },
+    { id: 'w2', text: 'Two' },
+    { id: 'w3', text: 'Three' },
+    { id: 'w4', text: 'Four' },
+  ],
+};
+
+const fixedRng = () => 0.1;
+
+describe('game engine', () => {
+  it('runs a full anonymous round, reveals, crowns winner, and handles game over', () => {
+    let state = createInitialRoomState('ABCD', 'p1', 'Alice', [testPack], 1000);
+    state = addOrReconnectPlayer(state, 'p2', 'Bob', 1001).state;
+    state = addOrReconnectPlayer(state, 'p3', 'Cara', 1002).state;
+    state = updateSettings(state, { targetScore: 3 }, 1003);
+    state = startGame(state, [testPack], fixedRng, 1004);
+
+    expect(state.phase).toBe('picking');
+    expect(state.czarId).toBe('p1');
+
+    let owners: Record<string, { playerId: string; playerName: string }> = {};
+    const subBob = submitCards(state, 'p2', [{ id: 'w1', text: 'One' }], owners, fixedRng, 1005);
+    expect(subBob.accepted).toBe(true);
+    state = subBob.state;
+    owners = subBob.ownerMap;
+    expect(state.phase).toBe('picking');
+
+    const subCara = submitCards(state, 'p3', [{ id: 'w2', text: 'Two' }], owners, fixedRng, 1006);
+    expect(subCara.accepted).toBe(true);
+    state = subCara.state;
+    owners = subCara.ownerMap;
+
+    // Transitions to judging and hides owners.
+    expect(state.phase).toBe('judging');
+    expect(state.submissions.every((s) => s.playerId === undefined)).toBe(true);
+
+    const targetSub = state.submissions[0].submissionId;
+    state = revealSubmission(state, targetSub, 1007);
+    expect(state.submissions[0].revealed).toBe(true);
+
+    state = pickWinner(state, targetSub, owners, 1008);
+    expect(state.phase).toBe('round_end');
+    expect(state.winnerPlayerId).toBeDefined();
+    expect(state.submissions.every((s) => !!s.playerName)).toBe(true);
+
+    // Reaching targetScore triggers game_over.
+    state = {
+      ...state,
+      players: state.players.map((p) =>
+        p.id === state.winnerPlayerId ? { ...p, score: 2 } : p,
+      ),
+    };
+    state = startNextRound(state, [testPack], fixedRng, 1009);
+    const nonCzar = state.players.filter((p) => p.id !== state.czarId);
+    owners = {};
+    for (const p of nonCzar) {
+      const pick = state.currentBlackCard!.pick;
+      const cards = testPack.white.slice(0, pick);
+      const r = submitCards(state, p.id, cards, owners, fixedRng, 1010);
+      state = r.state;
+      owners = r.ownerMap;
+    }
+    const winSub = state.submissions.find((s) => owners[s.submissionId]?.playerId === nonCzar[0].id);
+    expect(winSub).toBeDefined();
+    state = {
+      ...state,
+      players: state.players.map((p) => (p.id === nonCzar[0].id ? { ...p, score: 2 } : p)),
+    };
+    state = pickWinner(state, winSub!.submissionId, owners, 1011);
+    expect(state.phase).toBe('game_over');
+  });
+
+  it('handles late joiners and promotes them next round', () => {
+    let state = createInitialRoomState('ROOM', 'p1', 'Alice', [testPack], 100);
+    state = addOrReconnectPlayer(state, 'p2', 'Bob', 101).state;
+    state = startGame(state, [testPack], fixedRng, 102);
+
+    state = addOrReconnectPlayer(state, 'p3', 'LateLou', 103).state;
+    expect(state.players.find((p) => p.id === 'p3')?.isLateJoiner).toBe(true);
+
+    state = startNextRound(state, [testPack], fixedRng, 200);
+    expect(state.players.find((p) => p.id === 'p3')?.isLateJoiner).toBe(false);
+  });
+
+  it('promotes the lowest-ID online player on host failover', () => {
+    let state = createInitialRoomState('FAIL', 'p3', 'Host', [testPack], 100);
+    state = addOrReconnectPlayer(state, 'p1', 'Alpha', 101).state;
+    state = addOrReconnectPlayer(state, 'p2', 'Beta', 102).state;
+
+    state = setPlayerOnline(state, 'p3', false, 200);
+    const promoted = promoteNewHost(state, 201);
+    expect(promoted.hostId).toBe('p1');
+  });
+
+  it('advances on timer expiry and force advance without soft-locks', () => {
+    let state = createInitialRoomState('TIME', 'p1', 'Alice', [testPack], 100);
+    state = addOrReconnectPlayer(state, 'p2', 'Bob', 101).state;
+    state = updateSettings(state, { roundTimerSeconds: 30 }, 102);
+    state = startGame(state, [testPack], fixedRng, 1000);
+
+    // No submissions yet -> starts next round when timer expires
+    const expired = handleTimerExpiry(state, [testPack], fixedRng, 40_000);
+    expect(expired.roundNumber).toBe(2);
+
+    const forced = forceAdvanceRound(expired, [testPack], fixedRng, 41_000);
+    expect(forced.roundNumber).toBe(3);
+
+    // Kick drops below 2 players -> returns to lobby
+    const afterKick = kickPlayer(forced, 'p2', [testPack], fixedRng, 42_000);
+    expect(afterKick.phase).toBe('lobby');
+  });
+});
+
+describe('JSON Against Humanity importer', () => {
+  it('parses multi-pack JSON format and normalizes blanks & entities', () => {
+    const sample = JSON.stringify([
+      {
+        name: 'Custom Adult Pack',
+        black: [{ text: 'Why is ___ &amp; ___ broken?', pick: 2 }],
+        white: [{ text: 'Bad &quot;ideas&quot;' }, 'Plain string'],
+      },
+    ]);
+    const packs = parseCardPacksJson(sample);
+    expect(packs).toHaveLength(1);
+    expect(packs[0].black[0]).toMatchObject({ text: 'Why is _ & _ broken?', pick: 2 });
+    expect(packs[0].white.map((c) => c.text)).toEqual(['Bad "ideas"', 'Plain string']);
+  });
+
+  it('parses legacy blackCards/whiteCards format', () => {
+    const sample = JSON.stringify({
+      blackCards: [{ text: 'Legacy ____.', pick: 1 }],
+      whiteCards: ['Legacy answer'],
+    });
+    const packs = parseCardPacksJson(sample, 'Legacy');
+    expect(packs[0].name).toBe('Legacy');
+    expect(packs[0].black[0].text).toBe('Legacy _.');
+    expect(packs[0].white[0].text).toBe('Legacy answer');
+  });
+});
