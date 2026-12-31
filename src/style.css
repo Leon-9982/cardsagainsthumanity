@@ -578,6 +578,8 @@ textarea {
   padding: 4px 10px;
   font-size: 11px;
   font-weight: 900;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .status-box {
@@ -1451,5 +1453,123 @@ textarea {
     max-width: 230px;
     min-height: 152px;
     scroll-snap-align: center;
+  }
+}
+
+/* ---------- Desktop Layout With Live Scoreboard & Chat Sidebar ---------- */
+.desktop-sidebar {
+  display: none;
+}
+
+.desktop-stage-grid {
+  width: 100%;
+}
+
+@media (min-width: 1024px) {
+  .app-shell {
+    background: radial-gradient(ellipse at 36% 18%, rgba(255, 255, 255, 0.048), transparent 60%);
+  }
+
+  .desktop-hide {
+    display: none;
+  }
+
+  .desktop-stage-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 320px;
+    gap: 22px;
+    max-width: 1380px;
+    margin: 0 auto;
+    padding: 20px 24px 96px;
+    align-items: start;
+  }
+
+  .desktop-stage-grid .table-wrap {
+    max-width: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  .desktop-sidebar {
+    position: sticky;
+    top: 72px;
+    max-height: calc(100dvh - 156px);
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .sidebar-card {
+    background: var(--surface);
+    border: 0.5px solid var(--border);
+    border-radius: 16px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
+  }
+
+  .sidebar-scores {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+  }
+
+  .sidebar-score-row {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    font-size: 13.5px;
+  }
+
+  .score-track {
+    width: 100%;
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.08);
+    overflow: hidden;
+  }
+
+  .score-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #0a84ff, #5ac8fa);
+    transition: width 0.3s var(--ios-spring);
+  }
+
+  .sidebar-chat-card {
+    flex: 1 1 auto;
+    min-height: 240px;
+    max-height: calc(100dvh - 380px);
+    overflow: hidden;
+  }
+
+  .desktop-chat-scroll {
+    flex: 1;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-right: 2px;
+  }
+
+  .sidebar-chat-form {
+    display: flex;
+    gap: 8px;
+    padding-top: 6px;
+    border-top: 0.5px solid rgba(255, 255, 255, 0.08);
+  }
+
+  .sidebar-chat-form .input {
+    padding: 9px 11px;
+    font-size: 14px;
+  }
+
+  .submission-card {
+    min-height: 148px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
   }
 }

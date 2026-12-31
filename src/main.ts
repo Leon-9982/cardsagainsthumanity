@@ -216,13 +216,20 @@ const client = new RoomClient(playerId, playerName || 'Player', getAllPacks, {
   },
   onChat: (msg) => {
     chatMessages = [...chatMessages.slice(-80), msg];
-    if (activeDrawer !== 'chat' && msg.playerId !== playerId) {
+    const hasDesktopChat = document.querySelector('.desktop-chat-scroll') !== null;
+    if (activeDrawer !== 'chat' && !hasDesktopChat && msg.playerId !== playerId) {
       unreadChat++;
     }
     if (activeDrawer === 'chat') {
       render();
       const body = document.querySelector('.chat-scroll');
       if (body) body.scrollTop = body.scrollHeight;
+    } else if (hasDesktopChat) {
+      const desktopList = document.querySelector('.desktop-chat-scroll');
+      if (desktopList) {
+        desktopList.innerHTML = renderChatItemsHtml();
+        desktopList.scrollTop = desktopList.scrollHeight;
+      }
     } else {
       updateChatBadge();
     }
@@ -434,8 +441,8 @@ function renderHeader(state: RoomState): string {
         }
       </div>
       <div class="topbar-right">
-        <button class="btn-icon" data-action="open-scores" title="Scoreboard" aria-label="Scoreboard">${ICONS.trophy}</button>
-        <button class="btn-icon" data-action="open-chat" title="Chat" aria-label="Chat">
+        <button class="btn-icon desktop-hide" data-action="open-scores" title="Scoreboard" aria-label="Scoreboard">${ICONS.trophy}</button>
+        <button class="btn-icon desktop-hide" data-action="open-chat" title="Chat" aria-label="Chat">
           ${ICONS.chat}
           ${unreadChat > 0 ? `<span class="badge-count">${unreadChat > 9 ? '9+' : unreadChat}</span>` : ''}
         </button>
@@ -575,6 +582,85 @@ function renderLobby(state: RoomState): string {
   `;
 }
 
+function renderChatItemsHtml(): string {
+  if (chatMessages.length === 0) {
+    return '<p class="hint" style="text-align:center;margin:14px 0">No messages yet. Say hi!</p>';
+  }
+  return chatMessages
+    .map(
+      (m) => `
+      <div class="chat-msg ${m.playerId === playerId ? 'self' : ''}">
+        <strong>${escapeHtml(m.playerName)}</strong>
+        ${escapeHtml(m.text)}
+      </div>
+    `,
+    )
+    .join('');
+}
+
+function renderDesktopSidebar(state: RoomState): string {
+  const sorted = [...state.players].sort((a, b) => b.score - a.score);
+  const selectedSet = new Set(state.settings.selectedPackIds);
+  const activePacks = state.availablePacks.filter((p) => selectedSet.has(p.id));
+  const totalBlack = activePacks.reduce((s, p) => s + p.blackCount, 0);
+  const totalWhite = activePacks.reduce((s, p) => s + p.whiteCount, 0);
+  const blackLeft = Math.max(0, totalBlack - state.usedBlackIds.length);
+  const whiteLeft = Math.max(0, totalWhite - state.usedWhiteIds.length);
+
+  return `
+    <aside class="desktop-sidebar">
+      <div class="sidebar-card">
+        <div class="row" style="justify-content:space-between">
+          <div>
+            <div class="panel-label">Room ${escapeHtml(state.roomCode)}</div>
+            <div class="hint" style="margin-top:2px">${blackLeft} black · ${whiteLeft} white left</div>
+          </div>
+          <button class="btn btn-sm" data-action="copy-invite" type="button">Copy Link</button>
+        </div>
+      </div>
+
+      <div class="sidebar-card">
+        <div class="row" style="justify-content:space-between;margin-bottom:2px">
+          <span class="panel-label">Scoreboard</span>
+          <span class="hint">First to ${state.settings.targetScore}</span>
+        </div>
+        <div class="sidebar-scores">
+          ${sorted
+            .map((p, idx) => {
+              const pct = Math.min(100, Math.round((p.score / Math.max(1, state.settings.targetScore)) * 100));
+              return `
+                <div class="sidebar-score-row">
+                  <div class="row" style="justify-content:space-between;gap:8px">
+                    <div class="player-meta">
+                      <span class="hint" style="width:16px">#${idx + 1}</span>
+                      <span class="player-name">${escapeHtml(p.name)}${p.id === playerId ? ' (You)' : ''}</span>
+                      ${p.id === state.czarId ? '<span class="tag tag-czar">Czar</span>' : ''}
+                      ${!p.online ? '<span class="tag tag-away">Away</span>' : ''}
+                    </div>
+                    <strong>${p.score}</strong>
+                  </div>
+                  <div class="score-track"><div class="score-fill" style="width:${pct}%"></div></div>
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+      </div>
+
+      <div class="sidebar-card sidebar-chat-card">
+        <div class="panel-label">Table Chat</div>
+        <div class="desktop-chat-scroll">
+          ${renderChatItemsHtml()}
+        </div>
+        <form class="sidebar-chat-form" id="desktop-chat-form">
+          <input id="desktop-chat-input" class="input" type="text" maxlength="240" placeholder="Send a message…" autocomplete="off" />
+          <button class="btn btn-primary btn-sm" type="submit">Send</button>
+        </form>
+      </div>
+    </aside>
+  `;
+}
+
 function renderGameTable(state: RoomState): string {
   const me = state.players.find((p) => p.id === playerId);
   const czar = state.players.find((p) => p.id === state.czarId);
@@ -615,6 +701,7 @@ function renderGameTable(state: RoomState): string {
   }
 
   return `
+    <div class="desktop-stage-grid">
     <main class="table-wrap">
       <section class="prompt-section">
         ${
@@ -743,6 +830,8 @@ function renderGameTable(state: RoomState): string {
           : ''
       }
     </main>
+    ${renderDesktopSidebar(state)}
+    </div>
 
     <div class="bottom-bar">
       <div class="bottom-bar-inner">
@@ -921,6 +1010,7 @@ function renderDraftScreen(state: RoomState): string {
   }
 
   return `
+    <div class="desktop-stage-grid">
     <main class="table-wrap">
       <div class="status-box">
         <div class="row" style="justify-content:space-between;flex-wrap:wrap">
@@ -996,6 +1086,8 @@ function renderDraftScreen(state: RoomState): string {
             }`
       }
     </main>
+    ${renderDesktopSidebar(state)}
+    </div>
 
     <div class="bottom-bar">
       <div class="bottom-bar-inner">
@@ -1027,6 +1119,12 @@ function render(): void {
   const chatHadFocus = prevChatInput !== null && document.activeElement === prevChatInput;
   const chatSelStart = prevChatInput?.selectionStart ?? null;
   const chatSelEnd = prevChatInput?.selectionEnd ?? null;
+
+  const prevDesktopInput = document.getElementById('desktop-chat-input') as HTMLInputElement | null;
+  const desktopDraft = prevDesktopInput?.value ?? '';
+  const desktopHadFocus = prevDesktopInput !== null && document.activeElement === prevDesktopInput;
+  const desktopSelStart = prevDesktopInput?.selectionStart ?? null;
+  const desktopSelEnd = prevDesktopInput?.selectionEnd ?? null;
 
   const me = roomState.players.find((p) => p.id === playerId);
   const showDraft =
@@ -1087,6 +1185,22 @@ function render(): void {
   } else if (activeDrawer === 'chat' && chatHadFocus) {
     (document.getElementById('chat-input') as HTMLInputElement | null)?.focus();
   }
+
+  const nextDesktopInput = document.getElementById('desktop-chat-input') as HTMLInputElement | null;
+  if (nextDesktopInput && desktopDraft) {
+    nextDesktopInput.value = desktopDraft;
+    if (desktopHadFocus) {
+      nextDesktopInput.focus();
+      if (desktopSelStart !== null && desktopSelEnd !== null) {
+        nextDesktopInput.setSelectionRange(desktopSelStart, desktopSelEnd);
+      }
+    }
+  } else if (nextDesktopInput && desktopHadFocus) {
+    nextDesktopInput.focus();
+  }
+
+  const desktopScroll = document.querySelector('.desktop-chat-scroll');
+  if (desktopScroll) desktopScroll.scrollTop = desktopScroll.scrollHeight;
 }
 
 // ---------- Event Delegation ----------
@@ -1424,9 +1538,10 @@ appEl.addEventListener('input', (ev) => {
 
 appEl.addEventListener('submit', (ev) => {
   const form = ev.target as HTMLFormElement;
-  if (form.id === 'chat-form') {
+  if (form.id === 'chat-form' || form.id === 'desktop-chat-form') {
     ev.preventDefault();
-    const input = document.getElementById('chat-input') as HTMLInputElement | null;
+    const inputId = form.id === 'desktop-chat-form' ? 'desktop-chat-input' : 'chat-input';
+    const input = document.getElementById(inputId) as HTMLInputElement | null;
     if (input?.value.trim()) {
       client.sendChat(input.value);
       input.value = '';
