@@ -56,7 +56,6 @@ const HEARTBEAT_MS = 2500;
 export class RoomClient {
   readonly playerId: string;
   private playerName: string;
-  private avatarId = 'chill';
   private roomCode: string | null = null;
   private mode: TransportMode = 'mqtt';
   private customBrokerUrl = '';
@@ -104,10 +103,6 @@ export class RoomClient {
     this.playerName = name.trim().slice(0, 20) || 'Player';
   }
 
-  setAvatarId(avatarId: string): void {
-    this.avatarId = avatarId || 'chill';
-  }
-
   setCustomBrokerUrl(url: string): void {
     this.customBrokerUrl = url.trim();
   }
@@ -146,8 +141,6 @@ export class RoomClient {
       this.playerId,
       this.playerName,
       this.packsProvider(),
-      Date.now(),
-      this.avatarId,
     );
     this.applyState(initial);
     saveActiveRoom(this.roomCode);
@@ -378,18 +371,12 @@ export class RoomClient {
         type: 'join',
         playerId: this.playerId,
         playerName: this.playerName,
-        avatarId: this.avatarId,
       } satisfies ClientAction);
     }
   }
 
   private sendJoinAndHandRequest(): void {
-    this.dispatchAction({
-      type: 'join',
-      playerId: this.playerId,
-      playerName: this.playerName,
-      avatarId: this.avatarId,
-    });
+    this.dispatchAction({ type: 'join', playerId: this.playerId, playerName: this.playerName });
     if (this.state && this.state.phase !== 'lobby' && this.myHand.length === 0) {
       this.dispatchAction({ type: 'request_hand', playerId: this.playerId });
     }
@@ -509,7 +496,6 @@ export class RoomClient {
             type: 'join',
             playerId: this.playerId,
             playerName: this.playerName,
-            avatarId: this.avatarId,
           } satisfies ClientAction);
         }
       }
@@ -569,13 +555,7 @@ export class RoomClient {
 
     switch (action.type) {
       case 'join': {
-        const res = addOrReconnectPlayer(
-          next,
-          action.playerId,
-          action.playerName,
-          Date.now(),
-          action.avatarId ?? 'chill',
-        );
+        const res = addOrReconnectPlayer(next, action.playerId, action.playerName);
         next = res.state;
         this.broadcastState(next);
         if (next.phase !== 'lobby' && next.phase !== 'game_over') {

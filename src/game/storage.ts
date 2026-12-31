@@ -4,7 +4,6 @@ import type { RoomState } from './types';
 const KEYS = {
   playerId: 'caf.playerId',
   playerName: 'caf.playerName',
-  avatarId: 'caf.avatarId',
   activeRoom: 'caf.activeRoom',
   customPacks: 'caf.customPacks',
   soundMuted: 'caf.soundMuted',
@@ -66,14 +65,6 @@ export function loadPlayerName(): string {
 
 export function savePlayerName(name: string): void {
   safeSet(KEYS.playerName, name.trim().slice(0, 20));
-}
-
-export function loadAvatarId(): string {
-  return safeGet(KEYS.avatarId) ?? 'chill';
-}
-
-export function saveAvatarId(avatarId: string): void {
-  safeSet(KEYS.avatarId, avatarId);
 }
 
 export function loadActiveRoom(): string | null {
