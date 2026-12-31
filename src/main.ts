@@ -436,6 +436,8 @@ function renderHeader(state: RoomState): string {
       ? Math.max(0, Math.ceil((state.roundEndsAt - Date.now()) / 1000))
       : null;
   const isHost = state.hostId === playerId;
+  const hasSidebar = state.phase !== 'lobby';
+  const sidebarHideClass = hasSidebar ? 'desktop-hide' : '';
   return `
     <header class="topbar">
       <div class="topbar-left">
@@ -457,9 +459,13 @@ function renderHeader(state: RoomState): string {
         }
       </div>
       <div class="topbar-right">
-        <button class="btn-icon desktop-hide" data-action="open-scores" title="Scoreboard" aria-label="Scoreboard">${ICONS.trophy}</button>
-        <button class="btn-icon desktop-hide" data-action="open-chat" title="Chat" aria-label="Chat">
+        <button class="btn-icon toolbar-action ${sidebarHideClass}" data-action="open-scores" title="Scoreboard" aria-label="Scoreboard">
+          ${ICONS.trophy}
+          <span class="desktop-label">Scores</span>
+        </button>
+        <button class="btn-icon toolbar-action ${sidebarHideClass}" data-action="open-chat" title="Chat" aria-label="Chat">
           ${ICONS.chat}
+          <span class="desktop-label">Chat</span>
           ${unreadChat > 0 ? `<span class="badge-count">${unreadChat > 9 ? '9+' : unreadChat}</span>` : ''}
         </button>
         <button class="btn-icon toolbar-action" data-action="toggle-mute" title="Toggle Sound" aria-label="Toggle Sound">
@@ -483,18 +489,25 @@ function renderLobby(state: RoomState): string {
   const isHost = state.hostId === playerId;
   const selectedSet = new Set(state.settings.selectedPackIds);
   const canStart = isHost && state.players.length >= 2;
+  const activePacks = state.availablePacks.filter((p) => selectedSet.has(p.id));
+  const totalBlack = activePacks.reduce((sum, p) => sum + p.blackCount, 0);
+  const totalWhite = activePacks.reduce((sum, p) => sum + p.whiteCount, 0);
 
   return `
     <main class="lobby-grid">
-      <section class="panel">
-        <div class="panel-label">Room Code</div>
-        <div class="code-display">${escapeHtml(state.roomCode)}</div>
-        <div class="qr-box">${qrSvg || '<small style="color:#555">Generating QR…</small>'}</div>
-        <button class="btn btn-primary" data-action="copy-invite">Copy Invite Link</button>
-        <p class="hint" style="text-align:center">Friends can scan the QR code or open the link on iOS, Android, or desktop.</p>
-      </section>
+      <div class="lobby-col lobby-left">
+        <section class="panel invite-panel">
+          <div class="invite-layout">
+            <div class="invite-info">
+              <div class="panel-label">Room Code</div>
+              <div class="code-display">${escapeHtml(state.roomCode)}</div>
+              <button class="btn btn-primary" data-action="copy-invite" type="button">Copy Invite Link</button>
+              <p class="hint">Scan or share the link — works on iOS, Android, macOS &amp; PC.</p>
+            </div>
+            <div class="qr-box">${qrSvg || '<small style="color:#555">QR…</small>'}</div>
+          </div>
+        </section>
 
-      <div style="display:flex;flex-direction:column;gap:14px">
         <section class="panel">
           <div class="row" style="justify-content:space-between">
             <span class="panel-label">Players (${state.players.length})</span>
@@ -513,7 +526,7 @@ function renderLobby(state: RoomState): string {
                 </div>
                 ${
                   isHost && p.id !== playerId
-                    ? `<button class="btn btn-danger btn-sm" data-action="kick-player" data-target="${escapeHtml(p.id)}">Kick</button>`
+                    ? `<button class="btn btn-danger btn-sm" data-action="kick-player" data-target="${escapeHtml(p.id)}" type="button">Kick</button>`
                     : ''
                 }
               </div>
@@ -523,48 +536,55 @@ function renderLobby(state: RoomState): string {
           </div>
           ${
             isHost
-              ? `<button class="btn btn-primary" data-action="start-game" ${canStart ? '' : 'disabled'}>
+              ? `<button class="btn btn-primary" data-action="start-game" ${canStart ? '' : 'disabled'} type="button">
                   ${state.players.length < 2 ? 'Waiting for at least 2 players…' : 'Start Game'}
                 </button>`
               : `<p class="hint" style="text-align:center">Waiting for host to start the game…</p>`
           }
         </section>
+      </div>
 
+      <div class="lobby-col lobby-right">
         <section class="panel">
           <div class="panel-label">House Rules</div>
-          <div class="setting-row">
-            <span>Points to Win</span>
-            <select class="select" data-setting="targetScore" ${isHost ? '' : 'disabled'}>
-              ${[5, 7, 10, 12, 15].map((n) => `<option value="${n}" ${state.settings.targetScore === n ? 'selected' : ''}>${n}</option>`).join('')}
-            </select>
-          </div>
-          <div class="setting-row">
-            <span>Hand Size</span>
-            <select class="select" data-setting="handSize" ${isHost ? '' : 'disabled'}>
-              ${[5, 7, 8, 10, 12].map((n) => `<option value="${n}" ${state.settings.handSize === n ? 'selected' : ''}>${n} cards</option>`).join('')}
-            </select>
-          </div>
-          <div class="setting-row">
-            <span>Round Timer</span>
-            <select class="select" data-setting="roundTimerSeconds" ${isHost ? '' : 'disabled'}>
-              <option value="0" ${state.settings.roundTimerSeconds === 0 ? 'selected' : ''}>Off</option>
-              <option value="30" ${state.settings.roundTimerSeconds === 30 ? 'selected' : ''}>30s</option>
-              <option value="45" ${state.settings.roundTimerSeconds === 45 ? 'selected' : ''}>45s</option>
-              <option value="60" ${state.settings.roundTimerSeconds === 60 ? 'selected' : ''}>60s</option>
-              <option value="90" ${state.settings.roundTimerSeconds === 90 ? 'selected' : ''}>90s</option>
-              <option value="120" ${state.settings.roundTimerSeconds === 120 ? 'selected' : ''}>120s</option>
-            </select>
+          <div class="rules-grid">
+            <label class="rule-field">
+              <span>Points to Win</span>
+              <select class="select" data-setting="targetScore" ${isHost ? '' : 'disabled'}>
+                ${[5, 7, 10, 12, 15].map((n) => `<option value="${n}" ${state.settings.targetScore === n ? 'selected' : ''}>${n}</option>`).join('')}
+              </select>
+            </label>
+            <label class="rule-field">
+              <span>Hand Size</span>
+              <select class="select" data-setting="handSize" ${isHost ? '' : 'disabled'}>
+                ${[5, 7, 8, 10, 12].map((n) => `<option value="${n}" ${state.settings.handSize === n ? 'selected' : ''}>${n} cards</option>`).join('')}
+              </select>
+            </label>
+            <label class="rule-field">
+              <span>Round Timer</span>
+              <select class="select" data-setting="roundTimerSeconds" ${isHost ? '' : 'disabled'}>
+                <option value="0" ${state.settings.roundTimerSeconds === 0 ? 'selected' : ''}>Off</option>
+                <option value="30" ${state.settings.roundTimerSeconds === 30 ? 'selected' : ''}>30s</option>
+                <option value="45" ${state.settings.roundTimerSeconds === 45 ? 'selected' : ''}>45s</option>
+                <option value="60" ${state.settings.roundTimerSeconds === 60 ? 'selected' : ''}>60s</option>
+                <option value="90" ${state.settings.roundTimerSeconds === 90 ? 'selected' : ''}>90s</option>
+                <option value="120" ${state.settings.roundTimerSeconds === 120 ? 'selected' : ''}>120s</option>
+              </select>
+            </label>
           </div>
         </section>
 
         <section class="panel">
-          <div class="row" style="justify-content:space-between;flex-wrap:wrap">
-            <span class="panel-label">Card Decks</span>
+          <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px">
+            <div>
+              <span class="panel-label">Card Decks</span>
+              <p class="hint" style="margin:2px 0 0">${totalBlack} black · ${totalWhite} white selected (${activePacks.length}/${state.availablePacks.length})</p>
+            </div>
             ${
               isHost
                 ? `<div class="row" style="gap:6px">
-                    <button class="btn btn-sm" data-action="select-all-packs">All</button>
-                    <button class="btn btn-sm" data-action="select-base-pack">Base</button>
+                    <button class="btn btn-sm" data-action="select-all-packs" type="button">All</button>
+                    <button class="btn btn-sm" data-action="select-base-pack" type="button">Base</button>
                     <label class="btn btn-sm" style="cursor:pointer">
                       + Import JSON
                       <input id="deck-import-input" type="file" accept=".json,application/json" style="display:none" />
@@ -573,12 +593,6 @@ function renderLobby(state: RoomState): string {
                 : ''
             }
           </div>
-          ${(() => {
-            const activePacks = state.availablePacks.filter((p) => selectedSet.has(p.id));
-            const totalBlack = activePacks.reduce((sum, p) => sum + p.blackCount, 0);
-            const totalWhite = activePacks.reduce((sum, p) => sum + p.whiteCount, 0);
-            return `<p class="hint" style="margin:0">${totalBlack} black · ${totalWhite} white selected (${activePacks.length}/${state.availablePacks.length} decks)</p>`;
-          })()}
           <div class="pack-list">
             ${state.availablePacks
               .map(
@@ -593,7 +607,7 @@ function renderLobby(state: RoomState): string {
                 </label>
                 ${
                   isHost && p.custom
-                    ? `<button class="btn btn-ghost btn-sm" data-action="remove-pack" data-pack-id="${escapeHtml(p.id)}" title="Remove deck">🗑</button>`
+                    ? `<button class="btn btn-ghost btn-sm" data-action="remove-pack" data-pack-id="${escapeHtml(p.id)}" title="Remove deck" type="button">🗑</button>`
                     : ''
                 }
               </div>
@@ -601,7 +615,7 @@ function renderLobby(state: RoomState): string {
               )
               .join('')}
           </div>
-          <p class="hint">Supports standard <strong>JSON Against Humanity</strong> files (multi-pack or single-pack exports). Guests receive cards automatically — no upload needed.</p>
+          <p class="hint" style="margin:0">Supports standard <strong>JSON Against Humanity</strong> files. Guests receive cards automatically.</p>
         </section>
       </div>
     </main>
