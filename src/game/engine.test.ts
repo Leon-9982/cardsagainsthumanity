@@ -109,6 +109,18 @@ describe('game engine', () => {
     expect(state.players.find((p) => p.id === 'p3')?.isLateJoiner).toBe(false);
   });
 
+  it('does not bump state version on redundant online heartbeats', () => {
+    const state = createInitialRoomState('HEART', 'p1', 'Alice', [testPack], 100);
+    const afterOnline = setPlayerOnline(state, 'p1', true, 200);
+    expect(afterOnline).toBe(state);
+    expect(afterOnline.version).toBe(state.version);
+
+    const afterOffline = setPlayerOnline(state, 'p1', false, 201);
+    expect(afterOffline).not.toBe(state);
+    expect(afterOffline.version).toBe(state.version + 1);
+    expect(setPlayerOnline(afterOffline, 'p1', false, 202)).toBe(afterOffline);
+  });
+
   it('promotes the lowest-ID online player on host failover', () => {
     let state = createInitialRoomState('FAIL', 'p3', 'Host', [testPack], 100);
     state = addOrReconnectPlayer(state, 'p1', 'Alpha', 101).state;

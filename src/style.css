@@ -658,8 +658,11 @@ textarea {
   line-height: 1.28;
   text-align: left;
   cursor: pointer;
-  animation: dealIn 0.22s ease both;
   transition: transform 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.white-card.deal-in {
+  animation: dealIn 0.22s ease both;
 }
 
 .white-card:hover {
@@ -880,6 +883,9 @@ textarea {
   flex-direction: column;
   padding-top: env(safe-area-inset-top);
   padding-bottom: env(safe-area-inset-bottom);
+}
+
+.drawer.slide-in {
   animation: slideInRight 0.2s ease;
 }
 

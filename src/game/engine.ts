@@ -147,7 +147,7 @@ export function setPlayerOnline(
   const idx = state.players.findIndex((p) => p.id === playerId);
   if (idx < 0) return state;
   const current = state.players[idx];
-  if (current.online === online && !online) {
+  if (current.online === online) {
     return state;
   }
   const updated = [...state.players];

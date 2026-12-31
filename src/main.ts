@@ -57,6 +57,9 @@ let joinCodeInput = urlRoom;
 let pendingNotice: string | null = null;
 let lastWinnerPlayedForRound = 0;
 let prevRevealedIds = new Set<string>();
+let justRevealedIds = new Set<string>();
+let seenHandCardIds = new Set<string>();
+let drawerJustOpened = false;
 let tickSecondPlayed = -1;
 
 function getAllPacks(): CardPack[] {
@@ -120,6 +123,8 @@ const client = new RoomClient(playerId, playerName || 'Player', getAllPacks, {
       lastRoundNumber = 0;
       lastPhase = null;
       prevRevealedIds.clear();
+      justRevealedIds.clear();
+      seenHandCardIds.clear();
       render();
       return;
     }
@@ -128,19 +133,26 @@ const client = new RoomClient(playerId, playerName || 'Player', getAllPacks, {
       lastRoundNumber = next.roundNumber;
       selectedCardIds = [];
       prevRevealedIds.clear();
+      justRevealedIds.clear();
       tickSecondPlayed = -1;
     }
 
-    // Play flip sound when a new submission is revealed.
+    // Play flip sound and animate only submissions that just revealed.
     if (next.phase === 'judging') {
       const nowRevealed = new Set(next.submissions.filter((s) => s.revealed).map((s) => s.submissionId));
+      const newlyRevealed = new Set<string>();
       for (const id of nowRevealed) {
         if (!prevRevealedIds.has(id)) {
-          sfx.playCardFlip();
-          break;
+          newlyRevealed.add(id);
         }
       }
+      if (newlyRevealed.size > 0) {
+        sfx.playCardFlip();
+      }
+      justRevealedIds = newlyRevealed;
       prevRevealedIds = nowRevealed;
+    } else {
+      justRevealedIds.clear();
     }
 
     if ((next.phase === 'round_end' || next.phase === 'game_over') && next.roundNumber !== lastWinnerPlayedForRound) {
@@ -612,9 +624,10 @@ function renderGameTable(state: RoomState): string {
               .map((card) => {
                 const orderIdx = selectedCardIds.indexOf(card.id);
                 const isSelected = orderIdx >= 0;
+                const isNewCard = !seenHandCardIds.has(card.id);
                 return `
                   <button
-                    class="cah-card white-card ${isSelected ? 'selected' : ''} ${me?.hasSubmitted ? 'locked' : ''}"
+                    class="cah-card white-card ${isSelected ? 'selected' : ''} ${me?.hasSubmitted ? 'locked' : ''} ${isNewCard ? 'deal-in' : ''}"
                     data-action="toggle-card"
                     data-card-id="${escapeHtml(card.id)}"
                     ${me?.hasSubmitted ? 'disabled' : ''}
@@ -650,7 +663,7 @@ function renderGameTable(state: RoomState): string {
                 `;
               }
               return `
-                <div class="submission-slot ${isWinner ? 'winner' : ''} ${state.phase === 'judging' ? 'flipped' : ''}">
+                <div class="submission-slot ${isWinner ? 'winner' : ''} ${justRevealedIds.has(sub.submissionId) ? 'flipped' : ''}">
                   <div class="submission-cards">
                     ${sub.cards.map((c) => `<div class="submission-card">${escapeHtml(c.text)}</div>`).join('')}
                   </div>
@@ -698,11 +711,13 @@ function renderGameTable(state: RoomState): string {
 function renderDrawer(state: RoomState): string {
   if (activeDrawer === 'none') return '';
 
+  const drawerClass = drawerJustOpened ? 'drawer slide-in' : 'drawer';
+
   if (activeDrawer === 'scores') {
     const sorted = [...state.players].sort((a, b) => b.score - a.score);
     return `
       <div class="drawer-backdrop" data-action="close-drawer">
-        <aside class="drawer" onclick="event.stopPropagation()">
+        <aside class="${drawerClass}" onclick="event.stopPropagation()">
           <div class="drawer-header">
             <h3>Scoreboard (First to ${state.settings.targetScore})</h3>
             <button class="btn btn-ghost btn-sm" data-action="close-drawer">✕</button>
@@ -732,7 +747,7 @@ function renderDrawer(state: RoomState): string {
   if (activeDrawer === 'chat') {
     return `
       <div class="drawer-backdrop" data-action="close-drawer">
-        <aside class="drawer" onclick="event.stopPropagation()">
+        <aside class="${drawerClass}" onclick="event.stopPropagation()">
           <div class="drawer-header">
             <h3>Table Chat</h3>
             <button class="btn btn-ghost btn-sm" data-action="close-drawer">✕</button>
@@ -765,7 +780,7 @@ function renderDrawer(state: RoomState): string {
   if (activeDrawer === 'host') {
     return `
       <div class="drawer-backdrop" data-action="close-drawer">
-        <aside class="drawer" onclick="event.stopPropagation()">
+        <aside class="${drawerClass}" onclick="event.stopPropagation()">
           <div class="drawer-header">
             <h3>Host Controls</h3>
             <button class="btn btn-ghost btn-sm" data-action="close-drawer">✕</button>
@@ -806,6 +821,13 @@ function render(): void {
     return;
   }
 
+  // Preserve chat draft text & focus across background re-renders.
+  const prevChatInput = document.getElementById('chat-input') as HTMLInputElement | null;
+  const chatDraft = prevChatInput?.value ?? '';
+  const chatHadFocus = prevChatInput !== null && document.activeElement === prevChatInput;
+  const chatSelStart = prevChatInput?.selectionStart ?? null;
+  const chatSelEnd = prevChatInput?.selectionEnd ?? null;
+
   appEl.innerHTML = `
     <div class="app-shell">
       ${renderHeader(roomState)}
@@ -813,6 +835,28 @@ function render(): void {
       ${renderDrawer(roomState)}
     </div>
   `;
+
+  // Consume one-shot animation flags after painting.
+  drawerJustOpened = false;
+  justRevealedIds.clear();
+  for (const card of myHand) {
+    seenHandCardIds.add(card.id);
+  }
+
+  if (activeDrawer === 'chat' && chatDraft) {
+    const nextChatInput = document.getElementById('chat-input') as HTMLInputElement | null;
+    if (nextChatInput) {
+      nextChatInput.value = chatDraft;
+      if (chatHadFocus) {
+        nextChatInput.focus();
+        if (chatSelStart !== null && chatSelEnd !== null) {
+          nextChatInput.setSelectionRange(chatSelStart, chatSelEnd);
+        }
+      }
+    }
+  } else if (activeDrawer === 'chat' && chatHadFocus) {
+    (document.getElementById('chat-input') as HTMLInputElement | null)?.focus();
+  }
 }
 
 // ---------- Event Delegation ----------
@@ -954,12 +998,16 @@ appEl.addEventListener('click', async (ev) => {
       break;
     }
     case 'open-scores': {
-      activeDrawer = activeDrawer === 'scores' ? 'none' : 'scores';
+      const nextDrawer = activeDrawer === 'scores' ? 'none' : 'scores';
+      drawerJustOpened = activeDrawer === 'none' && nextDrawer !== 'none';
+      activeDrawer = nextDrawer;
       render();
       break;
     }
     case 'open-chat': {
-      activeDrawer = activeDrawer === 'chat' ? 'none' : 'chat';
+      const nextDrawer = activeDrawer === 'chat' ? 'none' : 'chat';
+      drawerJustOpened = activeDrawer === 'none' && nextDrawer !== 'none';
+      activeDrawer = nextDrawer;
       if (activeDrawer === 'chat') unreadChat = 0;
       render();
       const body = document.querySelector('.chat-scroll');
@@ -967,20 +1015,26 @@ appEl.addEventListener('click', async (ev) => {
       break;
     }
     case 'open-host': {
-      activeDrawer = activeDrawer === 'host' ? 'none' : 'host';
+      const nextDrawer = activeDrawer === 'host' ? 'none' : 'host';
+      drawerJustOpened = activeDrawer === 'none' && nextDrawer !== 'none';
+      activeDrawer = nextDrawer;
       render();
       break;
     }
     case 'close-drawer': {
+      drawerJustOpened = false;
       activeDrawer = 'none';
       render();
       break;
     }
     case 'leave-room': {
+      drawerJustOpened = false;
       activeDrawer = 'none';
       chatMessages = [];
       unreadChat = 0;
       pendingNotice = null;
+      seenHandCardIds.clear();
+      justRevealedIds.clear();
       client.leaveRoom(true);
       render();
       break;
