@@ -25,7 +25,7 @@ import {
 import type { MqttStatus } from './net/mqttClient';
 import { RoomClient, type TransportMode } from './net/roomClient';
 import './style.css';
-import { AVATARS, renderAvatarSvg } from './ui/avatars';
+import { AVATARS, renderAvatarSvg, renderPovHandSvg } from './ui/avatars';
 import { renderQrSvg } from './ui/qr';
 
 const appEl = document.getElementById('app')!;
@@ -708,31 +708,34 @@ function renderHandCarouselInner(state: RoomState): string {
   const locked = !!me?.hasSubmitted;
   const total = myHand.length;
   if (total === 0) {
-    return `<div class="hand-counter-pill">Waiting for cards…</div>`;
+    return `<div class="pov-hands-stage">
+      ${renderPovHandSvg(playerAvatarId, 'left')}
+      <div class="pov-counter-badge">Waiting for cards…</div>
+      ${renderPovHandSvg(playerAvatarId, 'right')}
+    </div>`;
   }
   const focus = Math.max(0, Math.min(total - 1, handFocusIndex));
-  const isMobile = window.innerWidth < 640;
-  const spacing = isMobile ? 104 : 138;
+  const isMobile = window.innerWidth < 520;
+  const peekShift = isMobile ? 22 : 34;
 
-  const cardsHtml = myHand
+  const fanCardsHtml = myHand
     .map((card, i) => {
       const offset = i - focus;
       const abs = Math.abs(offset);
+      if (abs > 1) return '';
       const orderIdx = selectedCardIds.indexOf(card.id);
       const isSelected = orderIdx >= 0;
-      const visible = abs <= (isMobile ? 2 : 3);
-      if (!visible) return '';
 
-      const tx = offset * spacing;
-      const ty = abs * abs * 9 + (isSelected ? -26 : 0);
-      const rot = offset * 7;
-      const scale = Math.max(0.76, 1 - abs * 0.08) * (isSelected ? 1.04 : 1);
-      const zIndex = isSelected ? 18 : 12 - abs;
-      const opacity = abs > 2 ? 0.52 : 1 - abs * 0.12;
+      const tx = offset * peekShift;
+      const ty = abs * 10 + (isSelected ? -18 : 0);
+      const rot = offset * 8;
+      const scale = abs === 0 ? (isSelected ? 1.05 : 1) : 0.9;
+      const zIndex = abs === 0 ? 12 : 8 - abs;
+      const opacity = abs === 0 ? 1 : 0.6;
 
       return `
         <button
-          class="hand-fan-card ${isSelected ? 'is-selected' : ''} ${locked ? 'locked' : ''}"
+          class="pov-center-card ${isSelected ? 'is-selected' : ''} ${locked ? 'locked' : ''}"
           style="transform: translate3d(${tx}px, ${ty}px, 0) rotate(${rot}deg) scale(${scale}); z-index: ${zIndex}; opacity: ${opacity};"
           data-action="hand-card-tap"
           data-card-index="${i}"
@@ -749,12 +752,16 @@ function renderHandCarouselInner(state: RoomState): string {
     .join('');
 
   return `
-    <div class="hand-carousel-stage" id="hand-carousel-stage">
-      <button class="hand-arrow-btn prev" data-action="hand-prev" ${focus <= 0 ? 'disabled' : ''} aria-label="Previous card" type="button">‹</button>
-      ${cardsHtml}
-      <button class="hand-arrow-btn next" data-action="hand-next" ${focus >= total - 1 ? 'disabled' : ''} aria-label="Next card" type="button">›</button>
+    <div class="pov-hands-stage" id="hand-carousel-stage">
+      ${renderPovHandSvg(playerAvatarId, 'left')}
+      <button class="pov-arrow-btn prev" data-action="hand-prev" ${focus <= 0 ? 'disabled' : ''} aria-label="Previous card" type="button">‹</button>
+      <div class="pov-cards-fan">
+        ${fanCardsHtml}
+      </div>
+      <button class="pov-arrow-btn next" data-action="hand-next" ${focus >= total - 1 ? 'disabled' : ''} aria-label="Next card" type="button">›</button>
+      ${renderPovHandSvg(playerAvatarId, 'right')}
+      <div class="pov-counter-badge">${focus + 1} / ${total}${selectedCardIds.length > 0 ? ` · ${selectedCardIds.length} picked` : ''}</div>
     </div>
-    <div class="hand-counter-pill">${focus + 1} / ${total}${selectedCardIds.length > 0 ? ` · ${selectedCardIds.length} picked` : ''}</div>
   `;
 }
 
@@ -784,6 +791,12 @@ function stepHandFocus(delta: number): void {
   handFocusIndex = next;
   sfx.playCardSelect();
   updateHandCarouselAndPreview();
+  const stage = document.getElementById('hand-carousel-stage');
+  if (stage) {
+    const cls = delta < 0 ? 'nudge-left' : 'nudge-right';
+    stage.classList.add(cls);
+    window.setTimeout(() => stage.classList.remove(cls), 180);
+  }
 }
 
 function renderGameTable(state: RoomState): string {
@@ -835,20 +848,24 @@ function renderGameTable(state: RoomState): string {
           ${
             opponents.length > 0
               ? opponents
-                  .map((p) => {
+                  .map((p, idx) => {
                     const isPCzar = p.id === state.czarId;
                     const isWinner =
                       (state.phase === 'round_end' || state.phase === 'game_over') &&
                       p.id === state.winnerPlayerId;
+                    const center = (opponents.length - 1) / 2;
+                    const distFromCenter = Math.abs(idx - center);
+                    const arcY = Math.round(distFromCenter * distFromCenter * 8);
                     return `
-                      <div class="opponent-seat" data-seat-id="${escapeHtml(p.id)}">
+                      <div class="opponent-seat" style="--arc-y:${arcY}px" data-seat-id="${escapeHtml(p.id)}">
                         <div class="seat-avatar-wrap">
                           ${renderAvatarSvg(p.avatarId, {
-                            size: 62,
+                            size: window.innerWidth >= 720 ? 84 : 68,
                             isCzar: isPCzar,
                             isAway: !p.online,
                             isWinner,
                             isThrowing: throwingPlayerIds.has(p.id),
+                            hasMiniCards: state.phase === 'picking' && !isPCzar && !p.hasSubmitted && p.online,
                           })}
                           ${
                             isPCzar
@@ -866,14 +883,14 @@ function renderGameTable(state: RoomState): string {
                     `;
                   })
                   .join('')
-              : `<div class="hint">Waiting for players to sit down…</div>`
+              : `<div class="hint" style="margin-bottom:24px">Waiting for friends to sit down…</div>`
           }
         </div>
 
-        <div class="table-stage">
-          <div class="table-surface">
-            <div class="table-top-row">
-              <div class="table-prompt-area">
+        <div class="oval-table-stage">
+          <div class="oval-table">
+            <div class="table-surface-row">
+              <div class="table-prompt-mini">
                 ${
                   black
                     ? `
@@ -887,20 +904,28 @@ function renderGameTable(state: RoomState): string {
                 `
                     : ''
                 }
-                <div class="table-status-banner">
-                  <span>${escapeHtml(statusHeadline)}</span>
+              </div>
+
+              ${
+                state.phase === 'picking'
+                  ? `
+                <div class="oval-center-pile center-pile-zone">
                   ${
-                    state.phase === 'round_end' && (isHost || isCzar)
-                      ? `<button class="btn btn-primary btn-sm" data-action="next-round">Next Round</button>`
-                      : ''
-                  }
-                  ${
-                    state.phase === 'game_over' && isHost
-                      ? `<button class="btn btn-primary btn-sm" data-action="restart-game">Play Again</button>`
-                      : ''
+                    state.submissions.length > 0
+                      ? `<div class="played-pile" title="${state.submissions.length} card stack(s) played">
+                          ${state.submissions
+                            .map(
+                              (_, idx) =>
+                                `<div class="pile-card" style="transform: translate(${idx * 3 - 4}px, ${-idx * 2}px) rotate(${(idx % 2 === 0 ? 1 : -1) * (idx * 3 + 2)}deg);">CAH</div>`,
+                            )
+                            .join('')}
+                        </div>`
+                      : `<div class="pile-placeholder">Played cards</div>`
                   }
                 </div>
-              </div>
+              `
+                  : ''
+              }
 
               <div class="spare-decks" title="Spare draw decks — extra cards are dealt automatically after each round">
                 <div class="deck-stack-wrap">
@@ -915,31 +940,14 @@ function renderGameTable(state: RoomState): string {
                     <span class="deck-count">${whiteLeft}</span>
                     <span>Spare</span>
                   </div>
-                  <span class="deck-label">Draw Pile</span>
+                  <span class="deck-label">Draw</span>
                 </div>
               </div>
             </div>
 
             ${
-              state.phase === 'picking'
+              state.phase !== 'picking'
                 ? `
-              <div class="center-pile-zone">
-                ${
-                  state.submissions.length > 0
-                    ? `<div class="played-pile" title="${state.submissions.length} card stack(s) played">
-                        ${state.submissions
-                          .map(
-                            (_, idx) =>
-                              `<div class="pile-card" style="transform: translate(${idx * 3 - 4}px, ${-idx * 2}px) rotate(${(idx % 2 === 0 ? 1 : -1) * (idx * 3 + 2)}deg);">CAH</div>`,
-                          )
-                          .join('')}
-                      </div>`
-                    : `<div class="pile-placeholder">Played cards land here</div>`
-                }
-                ${pendingNotice ? `<span class="hint">${escapeHtml(pendingNotice)}</span>` : ''}
-              </div>
-            `
-                : `
               <div class="submission-grid-3d">
                 ${state.submissions
                   .map((sub, i) => {
@@ -990,8 +998,24 @@ function renderGameTable(state: RoomState): string {
                   .join('')}
               </div>
             `
+                : ''
             }
           </div>
+
+          <div class="table-status-pill">
+            <span>${escapeHtml(statusHeadline)}</span>
+            ${
+              state.phase === 'round_end' && (isHost || isCzar)
+                ? `<button class="btn btn-primary btn-sm" data-action="next-round">Next Round</button>`
+                : ''
+            }
+            ${
+              state.phase === 'game_over' && isHost
+                ? `<button class="btn btn-primary btn-sm" data-action="restart-game">Play Again</button>`
+                : ''
+            }
+          </div>
+          ${pendingNotice && state.phase !== 'lobby' ? `<div class="hint" style="margin-top:4px">${escapeHtml(pendingNotice)}</div>` : ''}
         </div>
       </div>
 
