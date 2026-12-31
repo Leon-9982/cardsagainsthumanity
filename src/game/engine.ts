@@ -204,21 +204,33 @@ export function drawWhiteCards(
   usedWhiteIds: string[],
   count: number,
   rng: Rng = Math.random,
+  excludeIds: string[] = [],
 ): { drawn: WhiteCard[]; usedWhiteIds: string[] } {
   const pool = collectSelectedWhiteCards(packs, selectedPackIds);
   if (pool.length === 0 || count <= 0) return { drawn: [], usedWhiteIds };
 
   let usedSet = new Set(usedWhiteIds);
+  const heldSet = new Set(excludeIds);
   const drawn: WhiteCard[] = [];
 
   for (let i = 0; i < count; i++) {
-    let available = pool.filter((c) => !usedSet.has(c.id));
+    // 1) Strictly prefer cards neither used nor currently held/drafted by anyone.
+    let available = pool.filter((c) => !usedSet.has(c.id) && !heldSet.has(c.id));
+    // 2) Only if unused cards are exhausted, recycle discard pile WITHOUT duplicating held cards.
     if (available.length === 0) {
-      usedSet = new Set();
+      available = pool.filter((c) => !heldSet.has(c.id));
+      if (available.length > 0) {
+        usedSet = new Set(heldSet);
+      }
+    }
+    // 3) Absolute last resort (tiny custom deck smaller than total player hands).
+    if (available.length === 0) {
       available = pool;
+      usedSet = new Set();
     }
     const card = available[Math.floor(rng() * available.length)];
     usedSet.add(card.id);
+    heldSet.add(card.id);
     drawn.push(card);
   }
 

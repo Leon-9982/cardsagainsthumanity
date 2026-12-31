@@ -491,6 +491,17 @@ export class RoomClient {
     this.publishJson(this.topic(`private/${playerId}`), msg);
   }
 
+  private getAllHeldCardIds(): string[] {
+    const ids: string[] = [];
+    for (const cards of Object.values(this.hostSecrets.handsByPlayer)) {
+      for (const c of cards) ids.push(c.id);
+    }
+    for (const cards of Object.values(this.hostSecrets.draftPoolsByPlayer)) {
+      for (const c of cards) ids.push(c.id);
+    }
+    return ids;
+  }
+
   private dealDraftPoolToPlayer(state: RoomState, playerId: string): RoomState {
     const existingPool = this.hostSecrets.draftPoolsByPlayer[playerId];
     if (existingPool && existingPool.length > 0) {
@@ -503,6 +514,8 @@ export class RoomClient {
       state.settings.selectedPackIds,
       state.usedWhiteIds,
       poolSize,
+      Math.random,
+      this.getAllHeldCardIds(),
     );
     this.sendDraftPoolToPlayer(playerId, res.drawn);
     return { ...state, usedWhiteIds: res.usedWhiteIds };
@@ -536,7 +549,14 @@ export class RoomClient {
       const needed = Math.max(0, targetSize - existing.length);
       let nextHand = existing;
       if (needed > 0) {
-        const res = drawWhiteCards(packs, state.settings.selectedPackIds, usedWhiteIds, needed);
+        const res = drawWhiteCards(
+          packs,
+          state.settings.selectedPackIds,
+          usedWhiteIds,
+          needed,
+          Math.random,
+          this.getAllHeldCardIds(),
+        );
         usedWhiteIds = res.usedWhiteIds;
         nextHand = [...existing, ...res.drawn];
       }

@@ -363,64 +363,68 @@ function renderHome(): string {
   const activeRoom = loadActiveRoom();
   return `
     <div class="home-wrap">
-      <div class="brand-card">
-        <h1 class="brand-title">Cards<br/>Against<br/>Humanity</h1>
-        <p class="brand-sub">18+ Private Party Edition · iOS &amp; Android ready</p>
-      </div>
-
-      ${
-        activeRoom
-          ? `
-        <div class="resume-banner">
-          <div>
-            <strong>Resume Room ${escapeHtml(activeRoom)}</strong>
-            <small>Your seat &amp; hand are saved on this device.</small>
-          </div>
-          <div class="row">
-            <button class="btn btn-primary btn-sm" data-action="resume-room" data-code="${escapeHtml(activeRoom)}">Rejoin</button>
-            <button class="btn btn-ghost btn-sm" data-action="dismiss-resume" title="Forget saved room">✕</button>
-          </div>
+      <div class="home-hero-col">
+        <div class="brand-card">
+          <h1 class="brand-title">Cards<br/>Against<br/>Humanity</h1>
+          <p class="brand-sub">18+ Private Party Edition · macOS, iOS, Android &amp; PC</p>
         </div>
-      `
-          : ''
-      }
 
-      <div class="panel">
-        <div class="panel-label">Your Name</div>
-        <input id="name-input" class="input" type="text" maxlength="20" placeholder="Enter nickname..." value="${escapeHtml(playerName)}" autocomplete="nickname" />
-        <button class="btn btn-primary" data-action="create-room">Create New Room</button>
-      </div>
-
-      <div class="panel">
-        <div class="panel-label">Join With Room Code</div>
-        <div class="row">
-          <input id="join-code-input" class="input input-code grow" type="text" maxlength="4" placeholder="ABCD" value="${escapeHtml(joinCodeInput)}" autocapitalize="characters" autocomplete="off" />
-          <button class="btn btn-primary" data-action="join-room">Join</button>
-        </div>
-      </div>
-
-      <div class="panel">
-        <button class="advanced-toggle" data-action="toggle-advanced">
-          ${showAdvanced ? '▾' : '▸'} Network &amp; Testing Settings
-        </button>
         ${
-          showAdvanced
+          activeRoom
             ? `
-          <div class="setting-row">
-            <span>Transport</span>
-            <select id="transport-select" class="select">
-              <option value="mqtt" ${transportMode === 'mqtt' ? 'selected' : ''}>Online (MQTT WSS)</option>
-              <option value="local" ${transportMode === 'local' ? 'selected' : ''}>Local Tabs (Offline Test)</option>
-            </select>
-          </div>
-          <div>
-            <div class="panel-label" style="margin-bottom:6px">Custom WSS Broker (Optional)</div>
-            <input id="broker-input" class="input" type="url" placeholder="wss://broker.emqx.io:8084/mqtt" value="${escapeHtml(customBrokerUrl)}" />
-            <p class="hint" style="margin-top:6px">Leave blank to use automatic failover across public TLS WebSocket brokers (works on 4G/5G &amp; Brave Shields).</p>
+          <div class="resume-banner">
+            <div>
+              <strong>Resume Room ${escapeHtml(activeRoom)}</strong>
+              <small>Your seat &amp; hand are saved on this device.</small>
+            </div>
+            <div class="row">
+              <button class="btn btn-primary btn-sm" data-action="resume-room" data-code="${escapeHtml(activeRoom)}">Rejoin</button>
+              <button class="btn btn-ghost btn-sm" data-action="dismiss-resume" title="Forget saved room">✕</button>
+            </div>
           </div>
         `
             : ''
         }
+      </div>
+
+      <div class="home-actions-col">
+        <div class="panel">
+          <div class="panel-label">Your Name</div>
+          <input id="name-input" class="input" type="text" maxlength="20" placeholder="Enter nickname..." value="${escapeHtml(playerName)}" autocomplete="nickname" />
+          <button class="btn btn-primary" data-action="create-room">Create New Room</button>
+        </div>
+
+        <div class="panel">
+          <div class="panel-label">Join With Room Code</div>
+          <div class="row">
+            <input id="join-code-input" class="input input-code grow" type="text" maxlength="4" placeholder="ABCD" value="${escapeHtml(joinCodeInput)}" autocapitalize="characters" autocomplete="off" />
+            <button class="btn btn-primary" data-action="join-room">Join</button>
+          </div>
+        </div>
+
+        <div class="panel">
+          <button class="advanced-toggle" data-action="toggle-advanced">
+            ${showAdvanced ? '▾' : '▸'} Network &amp; Testing Settings
+          </button>
+          ${
+            showAdvanced
+              ? `
+            <div class="setting-row">
+              <span>Transport</span>
+              <select id="transport-select" class="select">
+                <option value="mqtt" ${transportMode === 'mqtt' ? 'selected' : ''}>Online (MQTT WSS)</option>
+                <option value="local" ${transportMode === 'local' ? 'selected' : ''}>Local Tabs (Offline Test)</option>
+              </select>
+            </div>
+            <div>
+              <div class="panel-label" style="margin-bottom:6px">Custom WSS Broker (Optional)</div>
+              <input id="broker-input" class="input" type="url" placeholder="wss://broker.emqx.io:8084/mqtt" value="${escapeHtml(customBrokerUrl)}" />
+              <p class="hint" style="margin-top:6px">Leave blank to use automatic failover across public TLS WebSocket brokers (works on 4G/5G &amp; Brave Shields).</p>
+            </div>
+          `
+              : ''
+          }
+        </div>
       </div>
     </div>
   `;
@@ -458,8 +462,18 @@ function renderHeader(state: RoomState): string {
           ${ICONS.chat}
           ${unreadChat > 0 ? `<span class="badge-count">${unreadChat > 9 ? '9+' : unreadChat}</span>` : ''}
         </button>
-        <button class="btn-icon" data-action="toggle-mute" title="Toggle Sound" aria-label="Toggle Sound">${sfx.isMuted() ? ICONS.soundOff : ICONS.soundOn}</button>
-        ${isHost ? `<button class="btn-icon" data-action="open-host" title="Host Controls" aria-label="Host Controls">${ICONS.sliders}</button>` : ''}
+        <button class="btn-icon toolbar-action" data-action="toggle-mute" title="Toggle Sound" aria-label="Toggle Sound">
+          ${sfx.isMuted() ? ICONS.soundOff : ICONS.soundOn}
+          <span class="desktop-label">${sfx.isMuted() ? 'Muted' : 'Sound'}</span>
+        </button>
+        ${
+          isHost
+            ? `<button class="btn-icon toolbar-action" data-action="open-host" title="Host Controls" aria-label="Host Controls">
+                ${ICONS.sliders}
+                <span class="desktop-label">Host</span>
+              </button>`
+            : ''
+        }
       </div>
     </header>
   `;

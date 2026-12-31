@@ -1626,3 +1626,88 @@ textarea {
     border-color: #ffe866;
   }
 }
+
+/* ---------- macOS / iOS Desktop Polish ---------- */
+:root {
+  --font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+}
+
+.cah-card {
+  font-family: 'Helvetica Neue', Helvetica, Arial, -apple-system, sans-serif;
+}
+
+.home-hero-col,
+.home-actions-col {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.desktop-label {
+  display: none;
+}
+
+@media (min-width: 860px) {
+  .home-wrap {
+    max-width: 920px;
+    min-height: 100dvh;
+    padding: 40px 28px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 28px;
+    align-items: center;
+  }
+
+  .brand-card {
+    padding: 44px 36px 36px;
+    min-height: 360px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+
+  .brand-title {
+    font-size: 48px;
+  }
+}
+
+@media (min-width: 1024px) {
+  .desktop-label {
+    display: inline;
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .toolbar-action {
+    width: auto;
+    padding: 0 12px;
+    gap: 6px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 0.5px solid rgba(255, 255, 255, 0.12);
+  }
+
+  .lobby-grid {
+    max-width: 1120px;
+    padding: 24px 28px 48px;
+    gap: 20px;
+  }
+
+  .panel {
+    border-radius: 16px;
+    padding: 18px;
+  }
+
+  /* Floating macOS glass dock */
+  .bottom-bar {
+    left: 50%;
+    right: auto;
+    bottom: 16px;
+    transform: translateX(-50%);
+    width: min(760px, calc(100vw - 48px));
+    border-radius: 20px;
+    border: 0.5px solid rgba(255, 255, 255, 0.16);
+    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.58);
+    padding: 10px 16px;
+  }
+}

@@ -5,6 +5,7 @@ import {
   addOrReconnectPlayer,
   completePlayerDraft,
   createInitialRoomState,
+  drawWhiteCards,
   forceAdvanceRound,
   handleTimerExpiry,
   kickPlayer,
@@ -100,6 +101,32 @@ describe('game engine', () => {
     };
     state = pickWinner(state, winSub!.submissionId, owners, 1011);
     expect(state.phase).toBe('game_over');
+  });
+
+  it('deals disjoint unique white cards and never duplicates held cards when deck runs low', () => {
+    // 4 cards in testPack: w1, w2, w3, w4
+    const p1 = drawWhiteCards([testPack], ['test-pack'], [], 2, fixedRng, []);
+    expect(new Set(p1.drawn.map((c) => c.id)).size).toBe(2);
+
+    const p2 = drawWhiteCards(
+      [testPack],
+      ['test-pack'],
+      p1.usedWhiteIds,
+      2,
+      fixedRng,
+      p1.drawn.map((c) => c.id),
+    );
+    const p1Ids = new Set(p1.drawn.map((c) => c.id));
+    expect(p2.drawn.every((c) => !p1Ids.has(c.id))).toBe(true);
+
+    // Suppose w1 and w2 were already played/used and only w3 is currently held.
+    // Drawing 1 card must give w4 (neither used nor held).
+    const p3 = drawWhiteCards([testPack], ['test-pack'], ['w1', 'w2', 'w3'], 1, fixedRng, ['w3']);
+    expect(p3.drawn[0].id).toBe('w4');
+
+    // Deck exhausted now: recycle discard pile WITHOUT stealing w3 (currently held).
+    const p4 = drawWhiteCards([testPack], ['test-pack'], ['w1', 'w2', 'w3', 'w4'], 1, fixedRng, ['w3']);
+    expect(p4.drawn[0].id).not.toBe('w3');
   });
 
   it('handles starting hand draft and returns unpicked cards to deck', () => {
